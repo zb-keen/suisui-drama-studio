@@ -25,7 +25,7 @@ import { asc, desc, eq } from 'drizzle-orm'
 import { db, getInsertId, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
 import { checkEpisodeBudget, getEpisodeCosts } from './cost-ledger.js'
-import { runAutoStoryboardQc, type ClipProbe } from './storyboard-qc.js'
+import { runAutoStoryboardQc, type ClipProbe, type ConsistencyChecker } from './storyboard-qc.js'
 import { extractDialogueFromDescription } from './subtitle.js'
 import { listEpisodeLines } from './episode-tts.js'
 import {
@@ -51,6 +51,7 @@ export interface PipelineExecutors {
   merge(episode: EpisodeRow): Promise<{ skipped: unknown[] }>
   summarize(episode: EpisodeRow): Promise<void>
   probe?: ClipProbe
+  consistencyChecker?: ConsistencyChecker
 }
 
 type EpisodeRow = typeof schema.episodes.$inferSelect
@@ -379,7 +380,7 @@ async function executeStage(stage: PipelineStage, run: RunRow, episode: EpisodeR
     case 'qc': {
       const sbs = await episodeStoryboards(episode.id)
       for (const sb of sbs) {
-        if (sb.qcStatus === 'pending') await runAutoStoryboardQc(sb.id, executors.probe)
+        if (sb.qcStatus === 'pending') await runAutoStoryboardQc(sb.id, executors.probe, { consistencyChecker: executors.consistencyChecker })
       }
       return
     }
@@ -429,7 +430,7 @@ async function regenRejected(
       const [freshSb] = await db.select().from(schema.storyboards).where(eq(schema.storyboards.id, sb.id))
       await executors.generateStoryboardVideo(freshSb, episode)
       await executors.synthesizeTts(episode)
-      await runAutoStoryboardQc(sb.id, executors.probe)
+      await runAutoStoryboardQc(sb.id, executors.probe, { consistencyChecker: executors.consistencyChecker })
     }
   }
 }
