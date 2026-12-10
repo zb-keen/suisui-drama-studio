@@ -10,12 +10,13 @@ import { db, schema } from '../db/index.js'
 import { mastra } from '../mastra/index.js'
 import { buildAgentRequestContext } from '../agents/context.js'
 import { generateImage, generateVideo } from './generation.js'
+import { ensureCharacterFinalPrompt, ensureSceneFinalPrompt } from './final-prompt.js'
 import { getExtractionStatus, startExtraction, EXTRACT_TARGETS } from './extraction.js'
 import { getVideoPromptBatchStatus, startVideoPromptBatch } from './video-prompts.js'
 import { synthesizeEpisodeAudio } from './episode-tts.js'
 import { mergeEpisodeVideos } from './ffmpeg-merge.js'
 import { generateEpisodeSummary } from './episode-summary.js'
-import { ensureStoryboardPins } from './asset-versions.js'
+import { ensureStoryboardPins, resolveStoryboardReferenceImages } from './asset-versions.js'
 import { preflightStoryboard, summarizePreflightFailures } from './preflight.js'
 import type { PipelineExecutors } from './pipeline.js'
 
@@ -64,21 +65,26 @@ export const productionExecutors: PipelineExecutors = {
   },
 
   async generateAssets(episode) {
+    // 与界面手点路径同口径：生图前先确保 final_prompt 存在（复用 final-prompt 服务同一组
+    // ensure 函数，已有提示词时内部直接返回、不调 Agent）。此前流水线只用 appearance 兜底、
+    // 从不补 final_prompt，CLI/自动模式下角色 final_prompt 为空会被 preflight 拦下。
     const chars = (await db.select().from(schema.characters)
       .where(eq(schema.characters.dramaId, episode.dramaId))).filter(ch => !ch.deletedAt && !ch.imageUrl)
     for (const ch of chars) {
+      const finalPrompt = await ensureCharacterFinalPrompt(ch, episode.id)
       const taskId = await generateImage({
         characterId: ch.id, dramaId: episode.dramaId,
-        prompt: ch.finalPrompt || ch.appearance || ch.description || ch.name,
+        prompt: finalPrompt || ch.appearance || ch.description || ch.name,
       })
       await awaitSysTask(taskId)
     }
     const scenes = (await db.select().from(schema.scenes)
       .where(eq(schema.scenes.dramaId, episode.dramaId))).filter(s => !s.deletedAt && !s.imageUrl)
     for (const scene of scenes) {
+      const finalPrompt = await ensureSceneFinalPrompt(scene, episode.id)
       const taskId = await generateImage({
         sceneId: scene.id, dramaId: episode.dramaId,
-        prompt: scene.finalPrompt || scene.prompt,
+        prompt: finalPrompt || scene.prompt,
       })
       await awaitSysTask(taskId)
     }
@@ -106,11 +112,15 @@ export const productionExecutors: PipelineExecutors = {
     if (!pre.passed) {
       throw new Error(`分镜 ${sb.storyboardNumber} 生成前校验未过：${summarizePreflightFailures(pre).join('；')}`)
     }
+    // 与任务路由同口径：钉版参考图在服务端按 pins 解析后传入——generateVideo 只消费
+    // params 不内部解析。此前流水线漏传，视频模型只拿到文字提示词现编人物，与定妆照对不上。
+    const { referenceImages } = await resolveStoryboardReferenceImages(sb.id)
     const taskId = await generateVideo({
       storyboardId: sb.id,
       dramaId: episode.dramaId,
       prompt: sb.videoPrompt || '',
       duration: sb.duration || undefined,
+      referenceImageUrls: referenceImages.length ? referenceImages : undefined,
       forceNew: true,
     })
     await awaitSysTask(taskId)

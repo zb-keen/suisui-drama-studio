@@ -109,6 +109,88 @@ interface GenerateVideoParams {
   forceNew?: boolean
 }
 
+/**
+ * 按剧目画幅推导生图尺寸（应用内 'WxH' 口径）：长边取 1440（主流图片接口单边上限内取最高），
+ * 短边按比例取整、下限 512。画幅非法/缺失回退 1024x1024。
+ * 尺寸跟随剧目画幅是唯一口径：竖屏剧出竖版、横版剧出横版，不再写死横版尺寸。
+ */
+export function imageSizeForAspectRatio(aspectRatio?: string | null): string {
+  const m = String(aspectRatio || '').trim().match(/^(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)$/i)
+  if (!m) return '1024x1024'
+  const rw = parseFloat(m[1])
+  const rh = parseFloat(m[2])
+  if (!(rw > 0) || !(rh > 0)) return '1024x1024'
+  const LONG_EDGE = 1440
+  const MIN_EDGE = 512
+  if (rw >= rh) return `${LONG_EDGE}x${Math.max(MIN_EDGE, Math.round(LONG_EDGE * rh / rw))}`
+  return `${Math.max(MIN_EDGE, Math.round(LONG_EDGE * rw / rh))}x${LONG_EDGE}`
+}
+
+/** 未显式指定尺寸时：有剧目则跟随剧目画幅，否则回退方形 */
+async function resolveImageSize(params: GenerateImageParams): Promise<string> {
+  if (params.size) return params.size
+  if (params.dramaId) {
+    const [drama] = await db.select({ aspectRatio: schema.dramas.aspectRatio })
+      .from(schema.dramas).where(eq(schema.dramas.id, params.dramaId))
+    return imageSizeForAspectRatio(drama?.aspectRatio)
+  }
+  return '1024x1024'
+}
+
+/** 视频线支持的画幅比集（wan3.0-video 的 ratio 合法集，不含 adaptive 兜底值） */
+const VIDEO_RATIOS: { label: string; value: number }[] = [
+  { label: '16:9', value: 16 / 9 },
+  { label: '4:3', value: 4 / 3 },
+  { label: '1:1', value: 1 },
+  { label: '3:4', value: 3 / 4 },
+  { label: '9:16', value: 9 / 16 },
+]
+
+/**
+ * 按剧目画幅推导视频画幅比（与 imageSizeForAspectRatio 同口径的视频版）：
+ * 解析 W:H 后在支持比集内取对数距离最近的合法值；画幅非法/缺失返回 undefined
+ * （不写任务参数，适配器各自回退）。剧目画幅是唯一口径：竖屏剧出竖版视频。
+ */
+export function videoRatioForAspectRatio(aspectRatio?: string | null): string | undefined {
+  const m = String(aspectRatio || '').trim().match(/^(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)$/i)
+  if (!m) return undefined
+  const rw = parseFloat(m[1])
+  const rh = parseFloat(m[2])
+  if (!(rw > 0) || !(rh > 0)) return undefined
+  const target = Math.log(rw / rh)
+  let best = VIDEO_RATIOS[0]
+  for (const r of VIDEO_RATIOS) {
+    if (Math.abs(Math.log(r.value) - target) < Math.abs(Math.log(best.value) - target)) best = r
+  }
+  return best.label
+}
+
+/** 未显式指定画幅时：跟随剧目画幅推导（显式指定尊重原值，与 resolveImageSize 同口径） */
+async function resolveVideoAspectRatio(params: GenerateVideoParams): Promise<string | undefined> {
+  if (params.aspectRatio) return params.aspectRatio
+  if (params.dramaId) {
+    const [drama] = await db.select({ aspectRatio: schema.dramas.aspectRatio })
+      .from(schema.dramas).where(eq(schema.dramas.id, params.dramaId))
+    return videoRatioForAspectRatio(drama?.aspectRatio)
+  }
+  return undefined
+}
+
+/** 未显式指定分辨率时：跟随本集分辨率档位（与 routes/tasks.ts 的 episodeResolution 口径一致） */
+async function resolveVideoResolution(params: GenerateVideoParams): Promise<string | undefined> {
+  if (params.resolution) return params.resolution
+  if (params.storyboardId) {
+    const [sb] = await db.select({ episodeId: schema.storyboards.episodeId })
+      .from(schema.storyboards).where(eq(schema.storyboards.id, params.storyboardId))
+    if (sb) {
+      const [episode] = await db.select({ resolution: schema.episodes.resolution })
+        .from(schema.episodes).where(eq(schema.episodes.id, sb.episodeId))
+      return episode?.resolution || undefined
+    }
+  }
+  return undefined
+}
+
 export async function generateImage(params: GenerateImageParams): Promise<number> {
   // 指定配置（集锁定）可能已停用/删除/厂商收敛，失效时回退到当前启用配置，避免生成被旧引用卡死
   const config = params.configId
@@ -116,6 +198,7 @@ export async function generateImage(params: GenerateImageParams): Promise<number
     : await getActiveConfig('image')
   if (!config) throw new Error('未配置图片模型，请先到「设置」页添加并启用 AI 服务')
 
+  const size = await resolveImageSize(params)
   const id = await createTask('image', config, {
     storyboardId: params.storyboardId,
     dramaId: params.dramaId,
@@ -126,7 +209,7 @@ export async function generateImage(params: GenerateImageParams): Promise<number
     prompt: params.prompt,
     model: params.model || config.model,
   }, {
-    size: params.size || '1920x1080',
+    size,
     frameType: params.frameType,
     stylingId: params.stylingId,
     referenceImages: params.referenceImages,
@@ -168,6 +251,11 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
 
     params.referenceAudioUrls = await prepareReferenceAudio(params.referenceAudioUrls, config.provider)
 
+    // 画幅/分辨率统一在服务层推导落账：调用方（界面/批量/pipeline）未显式指定时
+    // 跟随剧目画幅与本集档位，适配器只消费任务参数、不再各自回退默认值出反画幅。
+    const aspectRatio = await resolveVideoAspectRatio(params)
+    const resolution = await resolveVideoResolution(params)
+
     const id = await createTask('video', config, {
       storyboardId: params.storyboardId,
       dramaId: params.dramaId,
@@ -185,9 +273,9 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
       referenceLinkUrl: params.referenceLinkUrl,
       generateAudio: params.generateAudio === false ? 0 : 1,
       duration: params.duration,
-      aspectRatio: params.aspectRatio,
+      aspectRatio,
       // 统一存为项目内部格式，各适配器再转换为官方大小写与枚举。
-      resolution: normalizeStoredVideoResolution(params.resolution),
+      resolution: normalizeStoredVideoResolution(resolution),
       seed: params.seed,
       promptExtend: params.promptExtend,
       watermark: params.watermark,

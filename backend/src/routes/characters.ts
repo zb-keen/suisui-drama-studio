@@ -15,8 +15,6 @@ import { logTaskError, logTaskStart, logTaskSuccess } from '../utils/task-logger
 import { registerAssetVersion } from '../services/asset-versions.js'
 
 const app = new Hono()
-const CHARACTER_IMAGE_SIZE = '1920x1080'
-
 // 用户上传的角色音色样本独立于生图和 AI 提取，跨剧集复用同一个角色绑定。
 app.post('/:id/voice', bodyLimit({ maxSize: AUDIO_MAX_BYTES + 64 * 1024,
   onError: c => badRequest(c, '音频文件大小不能超过 20MB'),
@@ -166,7 +164,7 @@ app.post('/:id/generate-image', async (c) => {
   const prompt = finalPrompt || characterImagePrompt(char, stylePrompt)
   try {
     logTaskStart('CharacterImage', 'generate', { characterId: id, episodeId: ep.id, dramaId: char.dramaId })
-    const genId = await generateImage({ characterId: id, dramaId: char.dramaId, prompt, model: body.model, size: CHARACTER_IMAGE_SIZE, configId: body.config_id ?? ep.imageConfigId ?? undefined })
+    const genId = await generateImage({ characterId: id, dramaId: char.dramaId, prompt, model: body.model, configId: body.config_id ?? ep.imageConfigId ?? undefined })
     logTaskSuccess('CharacterImage', 'generate', { characterId: id, generationId: genId })
     return success(c, { image_generation_id: genId })
   } catch (err: any) {
@@ -214,7 +212,7 @@ app.post('/batch-generate-images', async (c) => {
       const finalPrompt = await ensureCharacterFinalPrompt(char, ep.id, false, { model: body.text_model, configId: body.text_config_id ?? undefined })
       const prompt = finalPrompt || characterImagePrompt(char, stylePrompt)
       try {
-        const genId = await generateImage({ characterId: cid, dramaId: char.dramaId, prompt, model: body.model, size: CHARACTER_IMAGE_SIZE, configId: body.config_id ?? ep.imageConfigId ?? undefined })
+        const genId = await generateImage({ characterId: cid, dramaId: char.dramaId, prompt, model: body.model, configId: body.config_id ?? ep.imageConfigId ?? undefined })
         results.push(genId)
       } catch {}
     }
@@ -234,7 +232,6 @@ app.post('/batch-generate-images', async (c) => {
             prompt,
             referenceImages: hasBasePortrait ? [char.imageUrl!] : undefined,
             model: body.model,
-            size: CHARACTER_IMAGE_SIZE,
             configId: body.config_id ?? ep.imageConfigId ?? undefined,
           })
           results.push(genId)
@@ -413,7 +410,6 @@ app.post('/:id/stylings/:stylingId/generate-image', async (c) => {
       prompt,
       referenceImages: hasBasePortrait ? [char.imageUrl!] : undefined,
       model: body.model,
-      size: CHARACTER_IMAGE_SIZE,
       configId: body.config_id ?? ep.imageConfigId ?? undefined,
     })
     logTaskSuccess('CharacterStylingImage', 'generate', { characterId: charId, stylingId, generationId: genId })

@@ -33,11 +33,35 @@ function errorMessage(result: any, fallback: string): string {
   return msg ? `${fallback}：${msg}` : fallback
 }
 
-/** 应用内尺寸口径 '1024x1024' → DashScope 口径 '1024*1024'；非法值回退 1024*1024 */
+/** 万相经典文生图接口的单边合法区间（官方口径：宽高各 512–1440） */
+const WANX_MIN_EDGE = 512
+const WANX_MAX_EDGE = 1440
+
+/**
+ * 应用内尺寸口径 '1024x1024' → DashScope 口径 '1024*1024'；非法值回退 1024*1024。
+ * 安全网钳制：宽高按比例缩放进 [512,1440]（先按长边超限缩小、再按短边不足放大），
+ * 比例极端到两边无法同时满足时逐边钳制兜底——任何输入都不提交超限尺寸。
+ */
 export function normalizeWanxSize(raw?: string | null): string {
   const m = String(raw || '').trim().match(/^(\d{3,4})\s*[x*]\s*(\d{3,4})$/i)
   if (!m) return '1024*1024'
-  return `${m[1]}*${m[2]}`
+  let w = parseInt(m[1], 10)
+  let h = parseInt(m[2], 10)
+  const longEdge = Math.max(w, h)
+  if (longEdge > WANX_MAX_EDGE) {
+    const scale = WANX_MAX_EDGE / longEdge
+    w = Math.round(w * scale)
+    h = Math.round(h * scale)
+  }
+  const shortEdge = Math.min(w, h)
+  if (shortEdge < WANX_MIN_EDGE) {
+    const scale = WANX_MIN_EDGE / shortEdge
+    w = Math.round(w * scale)
+    h = Math.round(h * scale)
+  }
+  w = Math.min(WANX_MAX_EDGE, Math.max(WANX_MIN_EDGE, w))
+  h = Math.min(WANX_MAX_EDGE, Math.max(WANX_MIN_EDGE, h))
+  return `${w}*${h}`
 }
 
 function parseReferenceImages(raw?: string | null): string[] {

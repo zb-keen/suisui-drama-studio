@@ -18,7 +18,7 @@ import { ffmpeg, checkFfmpegSuite } from '../../utils/ffmpeg.js'
 import { joinProviderUrl } from './url.js'
 import type { TTSProviderAdapter, TTSSynthesizeInput, TTSSynthesizeResult } from './types.js'
 
-export const COSYVOICE_SUPPORTED_MODELS = new Set(['cosyvoice-v3-flash', 'cosyvoice-v3-plus', 'cosyvoice-v2'])
+export const COSYVOICE_SUPPORTED_MODELS = new Set(['cosyvoice-v3.5-plus', 'cosyvoice-v3.5-flash', 'cosyvoice-v3-flash', 'cosyvoice-v3-plus', 'cosyvoice-v2'])
 export const COSYVOICE_DEFAULT_MODEL = 'cosyvoice-v3-flash'
 export const COSYVOICE_DEFAULT_VOICE = 'longwan'
 

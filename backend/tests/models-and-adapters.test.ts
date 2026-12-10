@@ -7,7 +7,8 @@ import { GeminiImageAdapter } from '../src/services/adapters/gemini-image.js'
 import { VolcEngineImageAdapter } from '../src/services/adapters/volcengine-image.js'
 import { isOfficialProvider, getTextProviderBaseUrl } from '../src/services/ai.js'
 import { AliyunImageAdapter, normalizeWanxSize } from '../src/services/adapters/aliyun-image.js'
-import { buildCosyVoiceRequest } from '../src/services/adapters/aliyun-cosyvoice-tts.js'
+import { buildCosyVoiceRequest, COSYVOICE_SUPPORTED_MODELS } from '../src/services/adapters/aliyun-cosyvoice-tts.js'
+import { imageSizeForAspectRatio } from '../src/services/generation.js'
 
 const baseCfg = (provider: string, baseUrl: string, model: string) => ({
   id: 1,
@@ -128,6 +129,13 @@ test('Aliyun providers are official for image and tts, with working Bailian adap
   })
   assert.equal(normalizeWanxSize('1024*1024'), '1024*1024')
   assert.equal(normalizeWanxSize('bad'), '1024*1024')
+  // 尺寸钳制安全网：宽高按比例缩放进 [512,1440]，任何输入不提交超限尺寸
+  assert.equal(normalizeWanxSize('1920x1080'), '1440*810') // 超限横版按比例缩小
+  assert.equal(normalizeWanxSize('1080x1920'), '810*1440') // 超限竖版按比例缩小
+  assert.equal(normalizeWanxSize('810x1440'), '810*1440') // 合法竖版不变
+  assert.equal(normalizeWanxSize('1280x720'), '1280*720') // 合法横版不变
+  assert.equal(normalizeWanxSize('256x256'), '512*512') // 过小按比例放大到下限
+  assert.equal(normalizeWanxSize('3000x400'), '1440*512') // 极端比例：逐边钳制兜底，两边都在合法区间
   assert.deepEqual(
     image.parsePollResponse({ output: { task_status: 'SUCCEEDED', results: [{ url: 'https://example.com/a.png' }] } }),
     { status: 'completed', imageUrl: 'https://example.com/a.png' },
@@ -149,4 +157,22 @@ test('Aliyun providers are official for image and tts, with working Bailian adap
   assert.equal((ttsReq.body.parameters as any).voice, 'longwan')
   assert.equal((ttsReq.body.parameters as any).rate, 1.2)
   assert.equal((ttsReq.body.input as any).text, '你好，穗穗')
+
+  // 现行型号 v3.5 两款必须在支持集内（业务空间仅授权 v3.5，配置默认即 v3.5-plus）
+  assert.ok(COSYVOICE_SUPPORTED_MODELS.has('cosyvoice-v3.5-plus'))
+  assert.ok(COSYVOICE_SUPPORTED_MODELS.has('cosyvoice-v3.5-flash'))
+})
+
+test('image size follows drama aspect ratio (portrait drama gets portrait size)', () => {
+  assert.equal(imageSizeForAspectRatio('9:16'), '810x1440') // 竖屏剧 → 竖版
+  assert.equal(imageSizeForAspectRatio('16:9'), '1440x810') // 横版剧 → 横版
+  assert.equal(imageSizeForAspectRatio('1:1'), '1440x1440')
+  assert.equal(imageSizeForAspectRatio('4:3'), '1440x1080')
+  assert.equal(imageSizeForAspectRatio('3:4'), '1080x1440')
+  assert.equal(imageSizeForAspectRatio(''), '1024x1024') // 缺失回退方形
+  assert.equal(imageSizeForAspectRatio(null), '1024x1024')
+  assert.equal(imageSizeForAspectRatio('bad'), '1024x1024')
+  // 推导结果过万相钳制后不变（两层口径自洽）
+  assert.equal(normalizeWanxSize(imageSizeForAspectRatio('9:16')), '810*1440')
+  assert.equal(normalizeWanxSize(imageSizeForAspectRatio('16:9')), '1440*810')
 })

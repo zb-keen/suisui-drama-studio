@@ -47,6 +47,24 @@ export interface EpisodeLineView {
 
 type LineRow = typeof schema.storyboardLines.$inferSelect
 
+/**
+ * 说话人 → 本剧角色消歧：先精确按名匹配；未命中时按角色名前缀匹配
+ * （分镜描述的 @提及与动作粘连，如 speaker=「陈恺靠向椅背」→ 陈恺），取最长命中。
+ * 供逐句合成按名取声音档案——消歧失败才会落 unassigned/dryrun 兜底。
+ */
+export function resolveSpeakerCharacter<T extends { name: string }>(
+  speaker: string | null | undefined,
+  characters: T[],
+): T | null {
+  if (!speaker) return null
+  const exact = characters.find(ch => ch.name === speaker)
+  if (exact) return exact
+  const prefixed = characters
+    .filter(ch => ch.name.length >= 2 && speaker.startsWith(ch.name))
+    .sort((a, b) => b.name.length - a.name.length)
+  return prefixed[0] ?? null
+}
+
 function toLineView(row: LineRow): EpisodeLineView {
   let params: Record<string, unknown> | null = null
   if (row.voiceParams) { try { params = JSON.parse(row.voiceParams) } catch { params = null } }
@@ -107,7 +125,6 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
   const characters = (await db.select().from(schema.characters)
     .where(eq(schema.characters.dramaId, episode.dramaId)))
     .filter(ch => !ch.deletedAt)
-  const byName = new Map(characters.map(ch => [ch.name, ch]))
 
   const summary: SynthesizeEpisodeSummary = {
     episode_id: episodeId,
@@ -125,7 +142,8 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
     for (let lineIndex = 0; lineIndex < segments.length; lineIndex++) {
       const seg = segments[lineIndex]
       summary.lines_total++
-      const character = seg.speaker ? byName.get(seg.speaker) ?? null : null
+      const character = resolveSpeakerCharacter(seg.speaker, characters)
+      const speakerName = character?.name ?? seg.speaker ?? null
       const voice = character ? await getCharacterVoice(character.id) : null
       const provider = voice?.provider || providerOverride || DEFAULT_TTS_PROVIDER
       const voiceId = voice?.voice_id || (seg.speaker ? `unassigned-${seg.speaker}` : 'narrator-default')
@@ -149,7 +167,7 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
         summary.failed++
         const values = {
           storyboardId: sb.id, episodeId, lineIndex,
-          speaker: seg.speaker ?? null, characterId: character?.id ?? null, text: seg.text,
+          speaker: speakerName, characterId: character?.id ?? null, text: seg.text,
           voiceProvider: provider, voiceId, voiceParams: paramsJson, idempotencyKey: key,
           audioAssetId: null, durationSec: null, status: 'failed', updatedAt: ts,
         }
@@ -166,7 +184,7 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
         episodeId,
         storyboardId: sb.id,
         storyboardNum: sb.storyboardNumber,
-        name: `TTS ${seg.speaker || '旁白'} · 镜${sb.storyboardNumber} 第${lineIndex + 1}句`,
+        name: `TTS ${speakerName || '旁白'} · 镜${sb.storyboardNumber} 第${lineIndex + 1}句`,
         description: seg.text,
         type: 'audio',
         category: 'tts_line',
@@ -183,7 +201,7 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
 
       const values = {
         storyboardId: sb.id, episodeId, lineIndex,
-        speaker: seg.speaker ?? null, characterId: character?.id ?? null, text: seg.text,
+        speaker: speakerName, characterId: character?.id ?? null, text: seg.text,
         voiceProvider: provider, voiceId, voiceParams: paramsJson, idempotencyKey: key,
         audioAssetId: assetId, durationSec: result.durationSec, status: 'done', updatedAt: ts,
       }
@@ -210,9 +228,27 @@ export async function getEpisodeAlignedCues(episodeId: number): Promise<Subtitle
   const lines = await listEpisodeLines(episodeId)
   if (!lines.length) return null
   if (lines.some(l => l.status !== 'done' || !l.duration_sec || l.duration_sec <= 0)) return null
-  return buildAlignedSubtitleCues(lines.map(l => ({
-    speaker: l.speaker ?? undefined,
-    text: l.text,
-    durationSec: l.duration_sec as number,
-  })))
+  // 整集时间轴偏移：按分镜序累加各镜时长得每镜起始时刻，镜内再按句序累加。
+  // 不带偏移直接逐句相连会让字幕整体提前于画面（无台词镜头的时长被吞掉）。
+  const sbs = await db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId))
+    .orderBy(asc(schema.storyboards.storyboardNumber))
+  const shotStart = new Map<number, number>()
+  let offset = 0
+  for (const sb of sbs) {
+    shotStart.set(sb.id, offset)
+    offset += Math.max(0.5, Number(sb.duration) || 5)
+  }
+  const inShotCursor = new Map<number, number>()
+  return buildAlignedSubtitleCues(lines.map(l => {
+    const base = shotStart.get(l.storyboard_id) ?? 0
+    const used = inShotCursor.get(l.storyboard_id) ?? 0
+    inShotCursor.set(l.storyboard_id, used + (l.duration_sec as number))
+    return {
+      speaker: l.speaker ?? undefined,
+      text: l.text,
+      durationSec: l.duration_sec as number,
+      startSec: base + used,
+    }
+  }))
 }

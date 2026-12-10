@@ -5,6 +5,11 @@
  *  3. 分辨率达标（长边 ≥ 本集分辨率档位下限：480p→854 / 720p→1280 / 1080p·2K→1920）；
  *  4. 有台词的镜：逐句音频已合成（storyboard_lines 全部 done 且有音频资产）。
  * 任一不过 → rejected + 逐项原因；全过 → passed。qc_source=auto。
+ * 时序口径：本检查会在视频落盘瞬间被触发（generation 回写钩子），而流水线步序是
+ * video → tts → qc——彼时 TTS 尚未运行、台词行尚未建（行由 episode-tts 合成时才建）。
+ * 「有台词但台词行 0 行」是未行而非失败：第 4 项记 deferred、不产生 rejected 终判，
+ * 整体落 pending，待 TTS 完成后由 pipeline qc 步（只复检 pending）或重抽循环内复检定判。
+ * 台词行已存在但未全部 done 才是真失败，照常 rejected。
  * 人工质检（两个审美检查点）走 setManualStoryboardQc，qc_source=manual。
  * probe 可注入（干跑用假探针读 sidecar；生产默认 ffmpeg-merge 的 probeClipStream）。
  */
@@ -35,9 +40,10 @@ const MIN_LONG_EDGE: Record<string, number> = { '480p': 854, '720p': 1280, '1080
 
 export interface QcOutcome {
   storyboard_id: number
-  qc_status: 'passed' | 'rejected'
+  /** pending = 存在 deferred 项（前置数据未到、不可终判），待前置完成后复检 */
+  qc_status: 'passed' | 'rejected' | 'pending'
   qc_reason: string
-  checks: { key: string; passed: boolean; detail: string }[]
+  checks: { key: string; passed: boolean; detail: string; deferred?: boolean }[]
 }
 
 export async function runAutoStoryboardQc(storyboardId: number, probe: ClipProbe = defaultProbe): Promise<QcOutcome> {
@@ -85,26 +91,39 @@ export async function runAutoStoryboardQc(storyboardId: number, probe: ClipProbe
   } else {
     const lines = await db.select().from(schema.storyboardLines)
       .where(eq(schema.storyboardLines.storyboardId, sb.id))
-    const done = lines.filter(l => l.status === 'done' && l.audioAssetId)
-    const ok = lines.length >= dialogue.length && done.length === lines.length && lines.length > 0
-    checks.push({
-      key: 'dialogue_audio_done', passed: ok,
-      detail: `台词 ${dialogue.length} 句，台词行 ${lines.length} 行，已合成 ${done.length} 行`,
-    })
+    if (!lines.length) {
+      // 台词行由 TTS 合成时才建：0 行 = TTS 未行（视频落盘即质检时必然如此），不可终判。
+      checks.push({
+        key: 'dialogue_audio_done', passed: false, deferred: true,
+        detail: `台词 ${dialogue.length} 句，台词行尚未生成（TTS 未行），本项待配音完成后复检`,
+      })
+    } else {
+      const done = lines.filter(l => l.status === 'done' && l.audioAssetId)
+      const ok = lines.length >= dialogue.length && done.length === lines.length
+      checks.push({
+        key: 'dialogue_audio_done', passed: ok,
+        detail: `台词 ${dialogue.length} 句，台词行 ${lines.length} 行，已合成 ${done.length} 行`,
+      })
+    }
   }
 
-  const passed = checks.every(ch => ch.passed)
-  const reason = checks.filter(ch => !ch.passed).map(ch => `${ch.key}: ${ch.detail}`).join('；')
-    || checks.map(ch => ch.detail).join('；')
+  const failures = checks.filter(ch => !ch.passed && !ch.deferred)
+  const deferred = checks.filter(ch => ch.deferred)
+  const status: QcOutcome['qc_status'] = failures.length ? 'rejected' : deferred.length ? 'pending' : 'passed'
+  const reason = failures.length
+    ? failures.map(ch => `${ch.key}: ${ch.detail}`).join('；')
+    : deferred.length
+      ? deferred.map(ch => ch.detail).join('；')
+      : checks.map(ch => ch.detail).join('；')
   const ts = now()
   await db.update(schema.storyboards).set({
-    qcStatus: passed ? 'passed' : 'rejected',
+    qcStatus: status,
     qcReason: reason,
     qcSource: 'auto',
     qcAt: ts,
     updatedAt: ts,
   }).where(eq(schema.storyboards.id, sb.id))
-  return { storyboard_id: sb.id, qc_status: passed ? 'passed' : 'rejected', qc_reason: reason, checks }
+  return { storyboard_id: sb.id, qc_status: status, qc_reason: reason, checks }
 }
 
 /** 人工质检（审美检查点）：置 passed/rejected + 原因，qc_source=manual */
