@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq, lt } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
 import { DATA_ROOT, STORAGE_ROOT } from '../utils/paths.js'
@@ -24,6 +24,34 @@ import { extractDialogueFromDescription } from './subtitle.js'
 
 export interface ClipProbeResult { durationSec: number; width: number; height: number }
 export type ClipProbe = (absPath: string, fallbackDuration: number) => Promise<ClipProbeResult>
+
+export interface ConsistencyReport {
+  faceScore: number
+  sceneScore: number
+  costumePropScore: number
+  stateBreaks?: string[]
+}
+
+export type ConsistencyChecker = (ctx: {
+  storyboardId: number
+  episodeId: number
+  dramaId: number | null
+  videoAbsPath: string
+  anchorPaths: string[]
+  previousShotVideoPath: string | null
+  style: string | null
+}) => Promise<ConsistencyReport>
+
+export interface AutoQcOptions {
+  consistencyChecker?: ConsistencyChecker
+}
+
+export function consistencyThresholdForStyle(style?: string | null) {
+  const isRealistic = /(写实|真人|photoreal|realistic|cinematic)/i.test(String(style || ''))
+  return isRealistic
+    ? { face: 0.85, scene: 0.80, costumeProp: 0.80 }
+    : { face: 0.75, scene: 0.75, costumeProp: 0.70 }
+}
 
 const defaultProbe: ClipProbe = async (absPath, fallback) => {
   const p = await probeClipStream(absPath, fallback)
@@ -46,7 +74,7 @@ export interface QcOutcome {
   checks: { key: string; passed: boolean; detail: string; deferred?: boolean }[]
 }
 
-export async function runAutoStoryboardQc(storyboardId: number, probe: ClipProbe = defaultProbe): Promise<QcOutcome> {
+export async function runAutoStoryboardQc(storyboardId: number, probe: ClipProbe = defaultProbe, options: AutoQcOptions = {}): Promise<QcOutcome> {
   const [sb] = await db.select().from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId))
   if (!sb) throw new Error('分镜不存在')
   const [episode] = await db.select().from(schema.episodes).where(eq(schema.episodes.id, sb.episodeId))
@@ -104,7 +132,78 @@ export async function runAutoStoryboardQc(storyboardId: number, probe: ClipProbe
         key: 'dialogue_audio_done', passed: ok,
         detail: `台词 ${dialogue.length} 句，台词行 ${lines.length} 行，已合成 ${done.length} 行`,
       })
+      // 第 4 单：严禁 dryrun 静音占位配音假过质检
+      const dryrunLines = lines.filter(l => String(l.voiceProvider || '').toLowerCase() === 'dryrun')
+      checks.push({
+        key: 'dialogue_provider_not_dryrun',
+        passed: dryrunLines.length === 0,
+        detail: dryrunLines.length === 0
+          ? '台词配音 provider 均非 dryrun'
+          : `检测到 ${dryrunLines.length} 句 dryrun 静音占位配音（voice_provider=dryrun），禁止假过质检`,
+      })
     }
+  }
+
+  // 第 4 单：跨镜一致性核验（换脸/换景/服装道具状态断裂 + 同场景钉版漂移）
+  const [prevSb] = await db.select().from(schema.storyboards)
+    .where(and(
+      eq(schema.storyboards.episodeId, sb.episodeId),
+      lt(schema.storyboards.storyboardNumber, sb.storyboardNumber),
+    ))
+    .orderBy(desc(schema.storyboards.storyboardNumber))
+    .limit(1)
+
+  const curPins = await db.select().from(schema.storyboardAssetPins)
+    .where(eq(schema.storyboardAssetPins.storyboardId, sb.id))
+  const driftIssues: string[] = []
+  if (prevSb && sb.sceneId && prevSb.sceneId === sb.sceneId && curPins.length) {
+    const prevPins = await db.select().from(schema.storyboardAssetPins)
+      .where(eq(schema.storyboardAssetPins.storyboardId, prevSb.id))
+    for (const cp of curPins) {
+      const match = prevPins.find(pp => pp.ownerType === cp.ownerType && pp.ownerId === cp.ownerId && pp.slot === cp.slot)
+      if (match && match.assetVersionId !== cp.assetVersionId) {
+        driftIssues.push(`同场景相邻镜（镜${prevSb.storyboardNumber}→镜${sb.storyboardNumber}）${cp.ownerType}#${cp.ownerId} 钉版漂移（v#${match.assetVersionId}→v#${cp.assetVersionId}）`)
+      }
+    }
+  }
+  if (driftIssues.length) {
+    checks.push({
+      key: 'cross_shot_consistency',
+      passed: false,
+      detail: driftIssues.join('；'),
+    })
+  } else if (options.consistencyChecker && probeResult && videoRel) {
+    const [drama] = episode?.dramaId
+      ? await db.select().from(schema.dramas).where(eq(schema.dramas.id, episode.dramaId))
+      : [null]
+    const anchorPaths: string[] = []
+    for (const pin of curPins) {
+      const [ver] = await db.select().from(schema.assetVersions).where(eq(schema.assetVersions.id, pin.assetVersionId))
+      if (ver?.localPath) anchorPaths.push(ver.localPath)
+    }
+    const prevVideoRel = prevSb?.videoUrl || prevSb?.composedVideoUrl || null
+    const report = await options.consistencyChecker({
+      storyboardId: sb.id,
+      episodeId: sb.episodeId,
+      dramaId: episode?.dramaId ?? null,
+      videoAbsPath: resolveClipAbsPath(videoRel),
+      anchorPaths,
+      previousShotVideoPath: prevVideoRel ? resolveClipAbsPath(prevVideoRel) : null,
+      style: drama?.style ?? null,
+    })
+    const th = consistencyThresholdForStyle(drama?.style)
+    const problems: string[] = []
+    if (report.faceScore < th.face) problems.push(`人脸一致度 ${report.faceScore.toFixed(2)} < 阈值 ${th.face}（疑似换脸）`)
+    if (report.sceneScore < th.scene) problems.push(`场景一致度 ${report.sceneScore.toFixed(2)} < 阈值 ${th.scene}（疑似换景）`)
+    if (report.costumePropScore < th.costumeProp) problems.push(`服装道具一致度 ${report.costumePropScore.toFixed(2)} < 阈值 ${th.costumeProp}（状态断裂）`)
+    if (report.stateBreaks?.length) problems.push(`状态断裂：${report.stateBreaks.join('、')}`)
+    checks.push({
+      key: 'cross_shot_consistency',
+      passed: problems.length === 0,
+      detail: problems.length === 0
+        ? `跨镜一致性通过（人脸 ${report.faceScore.toFixed(2)} / 场景 ${report.sceneScore.toFixed(2)} / 服道 ${report.costumePropScore.toFixed(2)}）`
+        : problems.join('；'),
+    })
   }
 
   const failures = checks.filter(ch => !ch.passed && !ch.deferred)
