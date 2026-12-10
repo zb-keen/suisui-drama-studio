@@ -299,3 +299,42 @@
 - 截图（本机 dev：后端 5680 新代码 + 前端 3014，headless，external_api_called=false）：`BUILD-evidence/brand-sweep-home.png`（首页：穗穗短剧工坊品牌、无残留）、`BUILD-evidence/brand-sweep-settings.png`（设置页：百炼快捷配置卡在位、四线 13 模型、配音分组已渲染、引导文案为百炼口径）。
 - 活文档同步：FEATURE-MAP 已登记百炼快捷配置行并摘除已删端点；ARCHITECTURE「关键纪律」已补模型口径条。
 - 红线自查：未调外部 API、未填真实 Key、未花钱；只本地提交，未推送。
+
+## 前端结构测试漂移清算轮（2026-12-10）：30 个失败逐个定性清零
+
+背景：品牌清扫轮对账的「16 个既存失败」按整文件崩溃口径计数；实跑全量（tests/*.test.mjs）为 59 条中 20 条失败，其中 5 个文件在加载期 ENOENT 崩溃、其内 19 条测试从未真正跑过。清算后全量 **73/73 全绿**（崩溃文件恢复后测试总数 59→73），`npm test` 25/25，后端 typecheck ✓＋109/109。根因共性：五阶段施工把页面从 `app/pages/drama/[id]/…` 迁到 `app/views/drama/{detail,episode}.vue`（nuxt.config 手动注册）、工作台样式迁入 `app/assets/episode-studio.css`、全站文案 i18n 化、设计系统换代为靛蓝令牌体系——测试未同步。逐条定性（过期＝测试断言旧结构、按现行事实改断言保精神；真缺陷＝代码漂了、修代码）：
+
+- 【全文件·过期】apple-light-theme / button-system / model-selection / professional-redesign / remove-grid 五文件加载期读旧路径 ENOENT → 统一改读 views/drama 新路径（remove-grid 改后即全过，其余继续逐条核断言）。
+- 【过期】apple light theme exposes the selected neutral and system-blue tokens → 令牌换代（base #f3f4f8 / accent #4f46e5 / success #10b981 / 字体栈 PingFang SC），断言改现行值。
+- 【过期】core surfaces remove the old film-console and graphite decoration → 新系统有意保留克制渐变，删「禁一切渐变」一条；旧橙/衬线/胶片/石墨负断言保留且仍全过。
+- 【过期】episode card exposes a delete action → 删除钮改入 AppMenu（@click 去 .stop）、确认文案 i18n；断言对齐现行写法并核对 zh「确定删除「」。
+- 【过期】drama detail header links to the asset library page → 素材库由独立页并入详情页 Tab；改断言 switchToAssets 切 Tab 逻辑＋zh 页签名。
+- 【过期】episode status is manually marked, not derived from script content → 选项改 computed＋i18n 标签；改断言现行结构（行为未变）。
+- 【过期】asset library page lists character and scene images → 数据源由「图片任务记录」改为 characters/scenes/props 三张资产表、新增道具筛选与分组；按新数据源重写断言（数据源变更为阶段施工的正当演进）。
+- 【过期】global button system exposes complete button tokens and states → 令牌换代（pill 980→999、border transparent→#d8dde8、focus 改靛蓝、icon 档改 lg 40px）；改现行值。
+- 【混合】button-like controls share focus-visible and active hooks → filter-chip/menu-item 类已废止（过期：改断言 gallery-card / app-menu-item）；**.nav-link、.brand、.app-menu-item 的 :focus-visible 在改版中真丢失（真缺陷）→ 代码补焦点环**（default.vue、studio.css），断言对齐。
+- 【混合】custom return buttons use the unified quiet circular surface → 返回钮改令牌面、集页返回钮抽到 StudioTopbar 的 .topbar-back（过期）；**detail .back-btn 与 .topbar-back 的 :focus-visible 真丢失（真缺陷）→ 代码补**（detail.vue、episode-studio.css），断言对齐。
+- 【过期】add episode dialog asks for a title and a fixed video resolution → 文案全量 i18n、resolutionOptions 改 computed；断言改 i18n 键＋zh 文案核对。
+- 【过期】addEpisode posts drama_id, title and resolution → 仅路径漂移（title 改 `|| undefined` 仍合原断言），路径修复即过。
+- 【过期】episode card resolution is editable via a dropdown persisted to episodes.resolution → 提示文案 i18n；改断言 zh 文案。
+- 【过期】add episode dialog does not preload config lists → 仅路径漂移，路径修复即过。
+- 【过期】workbench offers model selectors for rewrite, image and video generation → 选择器抽到 StudioTopbar、绑定改 :model-value/@update；改断言读 topbar。
+- 【过期】model select dropdown is a custom designed popover → 弹层统一走 AppMenu（类名 model-select-* 体系废止）；按 AppMenu/AppMenuItem/menu-opt-badge 重写断言。
+- 【过期】selected models are sent with rewrite, image and video generation requests → 模型键加配置前缀、发送前 bareModelName() 剥离，ownerConfigId 参数改名 key，batchImages 新增 includeStylings 参；断言对齐现行调用形（透传行为未变）。
+- 【过期】theme exposes an apple-inspired light material system → 令牌换代（muted #f4f5f9 / outline #e4e7ef / accent #4f46e5）；改现行值。
+- 【过期】project entry is redesigned as a poster card grid → 卡片改 gallery-card/poster-img、网格 minmax 258→270px；改现行类名与尺寸。
+- 【过期】global header uses the frosted glass material → 顶栏由毛玻璃改实色令牌面（--bg-0＋底边线）；改断言现行材质。
+- 【过期】workbench removes legacy light panels from the main production surface → 样式迁 episode-studio.css、表面令牌换 --bg-*；改读 CSS 文件＋新令牌，旧 rgba 负断言保留。
+- 【过期】settings page removes the legacy quick setup recommendation cards → 上游推荐卡（officialPresetCards/.preset-card/官方推荐配置）仍全无；「Quick Setup」字样现为自有百炼卡的代码注释，负断言收窄为上游特征。
+- 【过期】workbench active navigation uses quiet system-blue accents → 激活标记改 accent 左竖条＋图标靛蓝渐变；按 episode-studio.css 现行块重写。
+- 【过期】workbench completed navigation uses quiet success states → 完成态选择器改 .pipe-icon.icon-done / .dot.ok、成功文字色改 --tag-success-text；按现行块重写。
+- 【过期】project list opens project detail before choosing an episode → getDramaPath 已内联进 openDrama、文案 i18n；改断言内联 navigateTo 跳转。
+- 【过期】project status is manually marked, not derived from content → 同集状态口径（computed＋i18n）；改断言现行结构。
+- 【过期】project launcher keeps controls simple → 文案 i18n；改断言 i18n 键＋zh 文案，负断言保留。
+- 【过期】create dialog fixes aspect ratio at project creation → 选项 i18n 并新增 adaptive 档；改断言 zh 文案（16:9 默认与「创建后固定」不变）。
+- 【过期】global buttons use the apple-inspired action palette → 动作色换代（primary #4f46e5 / danger #ef4444、--action-secondary 令牌已废止）；改现行值。
+- 【过期】project creation dialog only asks for title and visual style → 文案 i18n；原「{n} 种视觉风格」计数已随启动台改版下线，改断言 styleSelectOptions 由 API 预设映射。
+- 【过期】settings page manages style presets in a base tab → 页签扁平化为 baseTabs（高级开关机制已除）、标签 i18n；按 baseTabs 重写（styles 恒在基础页签的意图保留）。
+
+真缺陷小结：仅 1 类共 4 处——改版时 :focus-visible 焦点环在 .nav-link / .brand / .app-menu-item / .back-btn / .topbar-back 上丢失（计 5 个选择器、4 个文件），已按设计系统统一补 `box-shadow: 0 0 0 3px var(--button-focus)`。其余 28 条均为纯测试过期（另 2 条为混合：过期为主、内含上述真缺陷），无一删测试、无一放宽至失去原意；多条改以 zh.json 文案核对替代硬编码中文断言，i18n 后反而更严。
+证据：前端全量 73/73、npm test 25/25、后端 typecheck ✓＋109/109；设置页 dev 截图 `BUILD-evidence/testfix-settings.png`（本机 dev 3014/5680，external_api_called=false，界面无损）。红线自查：未调外部 API、未填真 Key、未花钱；只本地提交，未推送。

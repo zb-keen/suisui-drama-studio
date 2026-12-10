@@ -176,6 +176,14 @@ watch(locale, checkAiConfigs)
   transition: all 0.16s var(--ease-out);
 }
 .nav-link:hover { color: var(--text-0); }
+.nav-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--button-focus);
+}
+.brand:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--button-focus);
+}
 .nav-link.active {
   background: var(--seg-active-bg);
   color: var(--text-0);

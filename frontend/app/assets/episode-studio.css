@@ -78,6 +78,10 @@
   border-color: var(--border-hover);
   color: var(--text-0);
 }
+.topbar-back:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--button-focus);
+}
 
 .topbar-vsep {
   width: 1px;

@@ -634,6 +634,10 @@ body {
   background: var(--bg-hover);
   color: var(--text-0);
 }
+.app-menu-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--button-focus);
+}
 .app-menu-item.selected {
   color: var(--accent-text);
   background: var(--accent-bg);

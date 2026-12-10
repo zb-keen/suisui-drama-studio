@@ -977,6 +977,10 @@ onMounted(load)
   border-color: var(--border-hover);
   color: var(--text-0);
 }
+.back-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--button-focus);
+}
 
 .page-title {
   font-size: 20px;
