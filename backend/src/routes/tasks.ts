@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { and, desc, eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, badRequest } from '../utils/response.js'
-import { generateImage, generateVideo, recoverVideoTask } from '../services/generation.js'
+import { generateImage, generateVideo, submitStoryboardVideo, PreflightFailedError, recoverVideoTask } from '../services/generation.js'
 import { safeTaskError } from '../services/video-download.js'
 import { getActiveConfig, getConfigById } from '../services/ai.js'
 import { getDramaStylePrompt } from '../services/style-preset.js'
@@ -245,36 +245,68 @@ app.post('/', async (c) => {
         frameType: body.frame_type,
         configId,
       })
-      : await generateVideo({
-        forceNew: body.force_new === true,
-        storyboardId: body.storyboard_id,
-        dramaId: body.drama_id,
-        prompt: videoPrompt,
-        model: videoBody!.model,
-        referenceMode: 'reference',
-        imageUrl: videoBody!.image_url,
-        firstFrameUrl: videoBody!.first_frame_url,
-        lastFrameUrl: videoBody!.last_frame_url,
-        referenceImageUrls: videoBody!.reference_image_urls,
-        referenceVideoUrls: videoBody!.reference_video_urls,
-        referenceAudioUrls: videoBody!.reference_audio_urls,
-        referenceFileUrl: videoBody!.file_url,
-        referenceLinkUrl: videoBody!.link_url,
-        generateAudio: videoBody!.generate_audio,
-        duration: videoBody!.duration,
-        aspectRatio: videoBody!.aspect_ratio,
-        resolution: episodeResolution || videoBody!.resolution,
-        seed: videoBody!.seed,
-        promptExtend: videoBody!.prompt_extend,
-        watermark: videoBody!.watermark,
-        configId,
-      })
+      : (body.storyboard_id
+        ? await submitStoryboardVideo({
+          forceNew: body.force_new === true,
+          storyboardId: body.storyboard_id,
+          dramaId: body.drama_id,
+          prompt: videoPrompt,
+          model: videoBody!.model,
+          referenceMode: 'reference',
+          imageUrl: videoBody!.image_url,
+          firstFrameUrl: videoBody!.first_frame_url,
+          lastFrameUrl: videoBody!.last_frame_url,
+          referenceImageUrls: videoBody!.reference_image_urls,
+          referenceVideoUrls: videoBody!.reference_video_urls,
+          referenceAudioUrls: videoBody!.reference_audio_urls,
+          referenceFileUrl: videoBody!.file_url,
+          referenceLinkUrl: videoBody!.link_url,
+          generateAudio: videoBody!.generate_audio,
+          duration: videoBody!.duration,
+          aspectRatio: videoBody!.aspect_ratio,
+          resolution: episodeResolution || videoBody!.resolution,
+          seed: videoBody!.seed,
+          promptExtend: videoBody!.prompt_extend,
+          watermark: videoBody!.watermark,
+          configId,
+        })
+        : await generateVideo({
+          forceNew: body.force_new === true,
+          storyboardId: body.storyboard_id,
+          dramaId: body.drama_id,
+          prompt: videoPrompt,
+          model: videoBody!.model,
+          referenceMode: 'reference',
+          imageUrl: videoBody!.image_url,
+          firstFrameUrl: videoBody!.first_frame_url,
+          lastFrameUrl: videoBody!.last_frame_url,
+          referenceImageUrls: videoBody!.reference_image_urls,
+          referenceVideoUrls: videoBody!.reference_video_urls,
+          referenceAudioUrls: videoBody!.reference_audio_urls,
+          referenceFileUrl: videoBody!.file_url,
+          referenceLinkUrl: videoBody!.link_url,
+          generateAudio: videoBody!.generate_audio,
+          duration: videoBody!.duration,
+          aspectRatio: videoBody!.aspect_ratio,
+          resolution: episodeResolution || videoBody!.resolution,
+          seed: videoBody!.seed,
+          promptExtend: videoBody!.prompt_extend,
+          watermark: videoBody!.watermark,
+          configId,
+        }))
 
     const [record] = await db.select().from(schema.sysTask)
       .where(eq(schema.sysTask.id, id))
     logTaskSuccess('TaskAPI', 'generate', { taskId: id, type, provider: record?.provider })
     return created(c, withParsedCost(record))
   } catch (err: any) {
+    if (err instanceof PreflightFailedError) {
+      return c.json({
+        code: 422,
+        message: '生成前校验未通过，已拒绝创建生成任务',
+        data: { preflight: err.preflight, reasons: err.reasons },
+      }, 422)
+    }
     logTaskError('TaskAPI', 'generate', { type, error: err.message })
     return badRequest(c, err.message)
   }

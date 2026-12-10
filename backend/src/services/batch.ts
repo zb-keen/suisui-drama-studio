@@ -9,7 +9,7 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { db, getInsertId, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
-import { generateVideo } from './generation.js'
+import { submitStoryboardVideo } from './generation.js'
 import { runAutoStoryboardQc, type ClipProbe } from './storyboard-qc.js'
 
 export interface BatchExecutor {
@@ -22,7 +22,7 @@ export interface BatchExecutor {
 /** 生产执行器：真实 generation 服务 + sys_task 状态轮询 */
 export const productionBatchExecutor: BatchExecutor = {
   async submit(sb, episode) {
-    return generateVideo({
+    return submitStoryboardVideo({
       storyboardId: sb.id,
       dramaId: episode.dramaId,
       prompt: sb.videoPrompt || '',

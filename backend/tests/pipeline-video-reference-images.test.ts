@@ -25,15 +25,20 @@ const { db, schema} = await import('../src/db/index.ts')
 const { registerAssetVersion, resolveStoryboardReferenceImages} = await import('../src/services/asset-versions.ts')
 const { now} = await import('../src/utils/response.ts')
 
-test('执行器接线：generateStoryboardVideo 解析钉版参考图并传入 generateVideo', () => {
-const src = fs.readFileSync(
+test('执行器接线：generateStoryboardVideo 经统一入口 submitStoryboardVideo 解析钉版参考图并传入 generateVideo', () => {
+const execSrc = fs.readFileSync(
 path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/services/pipeline-executors.ts'), 'utf8')
-assert.match(src, /resolveStoryboardReferenceImages/)
-const fnStart = src.indexOf('async generateStoryboardVideo')
-const fnEnd = src.indexOf('async synthesizeTts', fnStart)
-const fnBody = src.slice(fnStart, fnEnd)
-assert.match(fnBody, /const \{ referenceImages \} = await resolveStoryboardReferenceImages\(sb\.id\)/)
-assert.match(fnBody, /referenceImageUrls: referenceImages\.length \? referenceImages : undefined/)
+const fnStart = execSrc.indexOf('async generateStoryboardVideo')
+const fnEnd = execSrc.indexOf('async synthesizeTts', fnStart)
+const fnBody = execSrc.slice(fnStart, fnEnd)
+assert.match(fnBody, /submitStoryboardVideo\(/)
+const genSrc = fs.readFileSync(
+path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/services/generation.ts'), 'utf8')
+const subStart = genSrc.indexOf('export async function submitStoryboardVideo')
+assert.ok(subStart >= 0)
+const subBody = genSrc.slice(subStart, subStart + 2500)
+assert.match(subBody, /resolveStoryboardReferenceImages\(/)
+assert.match(subBody, /referenceImageUrls/)
 })
 
 test('钉版解析：参考图按 pins 出具体版本路径（场景在前、角色次之），且不随新版本漂移', async () => {

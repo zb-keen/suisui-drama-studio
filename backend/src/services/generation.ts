@@ -21,6 +21,8 @@ import { buildChannelKey, defaultConcurrencyLimit, isChannelTaskActive, schedule
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn, redactUrl } from '../utils/task-logger.js'
 import { registerAssetVersion } from './asset-versions.js'
 import { recordTaskCost } from './cost-ledger.js'
+import { ensureStoryboardPins, resolveStoryboardReferenceImages } from './asset-versions.js'
+import { preflightStoryboard, summarizePreflightFailures, type StoryboardPreflight } from './preflight.js'
 import { runAutoStoryboardQc } from './storyboard-qc.js'
 
 type TaskType = 'image' | 'video'
@@ -230,6 +232,44 @@ export async function generateImage(params: GenerateImageParams): Promise<number
     params,
   })
   return id
+}
+
+
+/** 第 1 单 · 生成前校验失败的结构化错误（供路由返回 422、流水线/批量统一拦截） */
+export class PreflightFailedError extends Error {
+  readonly preflight: StoryboardPreflight
+  readonly reasons: string[]
+  constructor(preflight: StoryboardPreflight, message?: string) {
+    const reasons = summarizePreflightFailures(preflight)
+    super(message || `分镜 #${preflight.storyboard_id} 生成前校验未过：${reasons.join('；')}`)
+    this.name = 'PreflightFailedError'
+    this.preflight = preflight
+    this.reasons = reasons
+  }
+}
+
+export interface SubmitStoryboardVideoParams extends Omit<GenerateVideoParams, 'storyboardId'> {
+  storyboardId: number
+  explicitVersionIds?: number[]
+}
+
+/**
+ * 第 1 单 · 分镜视频生成唯一入口（手动路由 / 流水线 / 跨集批量三路径收口）：
+ * 统一执行 钉版 ensureStoryboardPins → 预检 preflightStoryboard → 解析钉版参考图 → generateVideo。
+ */
+export async function submitStoryboardVideo(params: SubmitStoryboardVideoParams): Promise<number> {
+  const { storyboardId, explicitVersionIds, ...videoParams } = params
+  await ensureStoryboardPins(storyboardId, explicitVersionIds)
+  const pre = await preflightStoryboard(storyboardId, 'video')
+  if (!pre.passed) {
+    throw new PreflightFailedError(pre)
+  }
+  const { referenceImages } = await resolveStoryboardReferenceImages(storyboardId)
+  return generateVideo({
+    ...videoParams,
+    storyboardId,
+    referenceImageUrls: referenceImages.length ? referenceImages : videoParams.referenceImageUrls,
+  })
 }
 
 export async function generateVideo(params: GenerateVideoParams): Promise<number> {
