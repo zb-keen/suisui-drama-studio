@@ -914,11 +914,82 @@ export async function recoverVideoTask(id: number): Promise<void> {
   }
 }
 
+/**
+ * 第 9 单 · 图片任务恢复链：支持中断后单任务续跑，不许整批重来。
+ * 优先级：
+ *  1) localPath 已落盘：直接回写业务资产并置 completed（零重新下载、零重复计费）；
+ *  2) resultUrl 存在：续跑下载与回写（链接过期且有 taskId 时自动回退轮询上游）；
+ *  3) taskId 存在：直接续跑上游轮询；
+ *  4) queued 且有 configId（未向上游发请求）：重新入队。
+ */
+export async function recoverImageTask(id: number): Promise<void> {
+  const [record] = await db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id))
+  if (!record || record.type !== 'image') throw new Error('图片任务不存在')
+  if (activeTasks.has(id) || record.status === 'completed') return
+  if (record.errorCode === 'generation_failed') throw new Error('上游已确认生成失败，无法恢复原任务')
+
+  // 1) 已落盘：同步完成回写与收尾
+  if (record.localPath && fs.existsSync(getAbsolutePath(record.localPath))) {
+    await writeBackImageAssets(record, record.localPath)
+    await db.update(schema.sysTask).set({
+      status: 'completed', stage: 'completed', errorMsg: null, errorCode: null, updatedAt: now(),
+    }).where(eq(schema.sysTask.id, id))
+    await recordTaskCost(id, 'success')
+    return
+  }
+
+  // 2) 仍在 queued 且未发上游：安全重新入队
+  if (record.stage === 'queued' && record.configId && !record.taskId && !record.resultUrl) {
+    const cfg = await getConfigById(record.configId)
+    if (!cfg) throw new Error('原图片服务配置已停用，无法重新入队')
+    enqueueGenerationTask(id, 'image', cfg, () => processTask(id, cfg))
+    return
+  }
+
+  if (!record.resultUrl && !record.taskId) {
+    throw new Error('未保存上游图片任务编号或结果链接，无法恢复原任务')
+  }
+
+  activeTasks.add(id)
+  try {
+    const config = record.taskId && !record.resultUrl ? await recoveryConfig(record) : null
+    await db.update(schema.sysTask).set({
+      status: 'processing', errorMsg: null, errorCode: null,
+      stage: record.resultUrl ? 'downloading' : 'polling',
+      updatedAt: now(),
+    }).where(eq(schema.sysTask.id, id))
+    void (async () => {
+      if (record.resultUrl) {
+        await handleImageComplete(record, record.resultUrl)
+        const [fresh] = await db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id))
+        if (fresh?.status === 'completed' || !record.taskId) return
+      }
+      const originalConfig = config ?? await recoveryConfig(record)
+      await markPolling(id, record.taskId!)
+      await pollTask(record, originalConfig, record.taskId!)
+    })().catch(error => failTask(id, safeTaskError(error), 'recovery_failed')).finally(() => activeTasks.delete(id))
+  } catch (error) {
+    activeTasks.delete(id)
+    throw error
+  }
+}
+
+/** 第 9 单：统一任务恢复入口（支持 video 与 image） */
+export async function recoverTask(id: number): Promise<void> {
+  const [record] = await db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id))
+  if (!record) throw new Error('任务不存在')
+  if (record.type === 'video') return recoverVideoTask(id)
+  if (record.type === 'image') return recoverImageTask(id)
+  throw new Error(`任务类型 ${record.type} 暂不支持恢复`)
+}
+
 export async function resumeInterruptedTasks() {
   const tasks = await db.select().from(schema.sysTask).where(eq(schema.sysTask.status, 'processing')).orderBy(desc(schema.sysTask.id))
   for (const task of tasks) {
     if (task.type === 'video' && (task.taskId || task.resultUrl)) {
       try { await recoverVideoTask(task.id) } catch (error) { await failTask(task.id, safeTaskError(error), 'recovery_failed') }
+    } else if (task.type === 'image' && (task.localPath || task.taskId || task.resultUrl)) {
+      try { await recoverImageTask(task.id) } catch (error) { await failTask(task.id, safeTaskError(error), 'recovery_failed') }
     } else if (task.stage === 'queued' && task.configId && !task.taskId && !task.resultUrl) {
       // 排队中尚未向上游发送请求即重启的任务：安全重新入队，不会重复计费
       const cfg = await getConfigById(task.configId)
