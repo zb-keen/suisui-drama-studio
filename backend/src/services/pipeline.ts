@@ -173,11 +173,11 @@ export async function isStepComplete(stage: PipelineStage, episode: EpisodeRow):
     case 'rewrite':
       return Boolean(String(ep.scriptContent || '').trim())
     case 'extract': {
-      const chars = await db.select({ id: schema.characters.id }).from(schema.characters)
-        .where(eq(schema.characters.dramaId, ep.dramaId))
-      const scenes = await db.select({ id: schema.scenes.id }).from(schema.scenes)
-        .where(eq(schema.scenes.dramaId, ep.dramaId))
-      return chars.length > 0 || scenes.length > 0
+      const chars = (await db.select({ id: schema.characters.id, deletedAt: schema.characters.deletedAt }).from(schema.characters)
+        .where(eq(schema.characters.dramaId, ep.dramaId))).filter(ch => !ch.deletedAt)
+      const scenes = (await db.select({ id: schema.scenes.id, deletedAt: schema.scenes.deletedAt }).from(schema.scenes)
+        .where(eq(schema.scenes.dramaId, ep.dramaId))).filter(s => !s.deletedAt)
+      return chars.length > 0 && scenes.length > 0
     }
     case 'assets': {
       const chars = (await db.select().from(schema.characters)

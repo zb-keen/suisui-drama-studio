@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { mastra } from '../mastra/index.js'
 import { buildAgentRequestContext } from '../agents/context.js'
-import { generateImage, generateVideo } from './generation.js'
+import { generateImage, submitStoryboardVideo } from './generation.js'
 import { ensureCharacterFinalPrompt, ensureSceneFinalPrompt } from './final-prompt.js'
 import { getExtractionStatus, startExtraction, EXTRACT_TARGETS } from './extraction.js'
 import { getVideoPromptBatchStatus, startVideoPromptBatch } from './video-prompts.js'
@@ -107,20 +107,12 @@ export const productionExecutors: PipelineExecutors = {
   },
 
   async generateStoryboardVideo(sb, episode) {
-    await ensureStoryboardPins(sb.id)
-    const pre = await preflightStoryboard(sb.id, 'video')
-    if (!pre.passed) {
-      throw new Error(`分镜 ${sb.storyboardNumber} 生成前校验未过：${summarizePreflightFailures(pre).join('；')}`)
-    }
-    // 与任务路由同口径：钉版参考图在服务端按 pins 解析后传入——generateVideo 只消费
-    // params 不内部解析。此前流水线漏传，视频模型只拿到文字提示词现编人物，与定妆照对不上。
-    const { referenceImages } = await resolveStoryboardReferenceImages(sb.id)
-    const taskId = await generateVideo({
+    // 第 1 单：与任务路由、批量队列收口到唯一入口 submitStoryboardVideo（钉版 → 预检 → 钉版参考图 → generateVideo）
+    const taskId = await submitStoryboardVideo({
       storyboardId: sb.id,
       dramaId: episode.dramaId,
       prompt: sb.videoPrompt || '',
       duration: sb.duration || undefined,
-      referenceImageUrls: referenceImages.length ? referenceImages : undefined,
       forceNew: true,
     })
     await awaitSysTask(taskId)

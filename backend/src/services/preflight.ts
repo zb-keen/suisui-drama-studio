@@ -85,7 +85,10 @@ export async function preflightStoryboard(storyboardId: number, kind: 'image' | 
     if (!pinned) { assetsOk = false; assetDetails.push(`${ref.label}尚未钉版（无 storyboard_asset_pins）`) }
     if (hasImage && pinned) assetDetails.push(`${ref.label}有图且已钉版 v${current?.version ?? '?'}`)
   }
-  if (!refs.length) assetDetails.push('本镜未引用任何资产（无场景/角色引用，跳过资产校验）')
+  if (!refs.length) {
+    assetsOk = false
+    assetDetails.push('本镜未引用任何资产（无场景/角色引用），不允许无资产静默通过')
+  }
 
   // 2. 提示词完整
   const promptDetails: string[] = []
