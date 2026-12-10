@@ -56,11 +56,13 @@ const config = db.insert(schema.aiServiceConfigs).values({
   serviceType: 'image', provider: 'openai', name: 'test', baseUrl: base,
   apiKey: 'test-secret', model: '["gpt-image-2"]', createdAt: ts, updatedAt: ts,
 }).returning().get()
+const drama = db.insert(schema.dramas).values({ title: '写回测试', createdAt: ts, updatedAt: ts }).returning().get()
+const episode = db.insert(schema.episodes).values({ dramaId: drama.id, episodeNumber: 1, title: 'EP1', createdAt: ts, updatedAt: ts }).returning().get()
 const character = db.insert(schema.characters).values({
-  dramaId: 1, name: '测试角色', createdAt: ts, updatedAt: ts,
+  dramaId: drama.id, name: '测试角色', createdAt: ts, updatedAt: ts,
 }).returning().get()
 const storyboard = db.insert(schema.storyboards).values({
-  episodeId: 1, storyboardNumber: 1, createdAt: ts, updatedAt: ts,
+  episodeId: episode.id, storyboardNumber: 1, createdAt: ts, updatedAt: ts,
 }).returning().get()
 
 const row = (id: number) => db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id)).get()!
@@ -74,8 +76,8 @@ async function waitFor(id: number, status: string) {
 }
 
 test('a stale image task does not overwrite the newer result on the same character', async () => {
-  const older = await generateImage({ characterId: character.id, dramaId: 1, prompt: 'older', configId: config.id })
-  const newer = await generateImage({ characterId: character.id, dramaId: 1, prompt: 'newer', configId: config.id })
+  const older = await generateImage({ characterId: character.id, dramaId: drama.id, prompt: 'older', configId: config.id })
+  const newer = await generateImage({ characterId: character.id, dramaId: drama.id, prompt: 'newer', configId: config.id })
   const olderRow = await waitFor(older, 'completed')
   const newerRow = await waitFor(newer, 'completed')
   assert.ok(olderRow.localPath && newerRow.localPath)
@@ -89,11 +91,11 @@ test('a stale image task does not overwrite the newer result on the same charact
 
 test('different frame slots of the same storyboard are written independently', async () => {
   const firstFrame = await generateImage({
-    storyboardId: storyboard.id, dramaId: 1, prompt: 'older first frame',
+    storyboardId: storyboard.id, dramaId: drama.id, prompt: 'older first frame',
     frameType: 'first_frame', configId: config.id,
   })
   const lastFrame = await generateImage({
-    storyboardId: storyboard.id, dramaId: 1, prompt: 'newer last frame',
+    storyboardId: storyboard.id, dramaId: drama.id, prompt: 'newer last frame',
     frameType: 'last_frame', configId: config.id,
   })
   const firstRow = await waitFor(firstFrame, 'completed')
@@ -107,10 +109,10 @@ test('different frame slots of the same storyboard are written independently', a
 
 test('a stale image task does not overwrite the newer composed image of the same storyboard', async () => {
   const composed = db.insert(schema.storyboards).values({
-    episodeId: 1, storyboardNumber: 2, createdAt: ts, updatedAt: ts,
+    episodeId: episode.id, storyboardNumber: 2, createdAt: ts, updatedAt: ts,
   }).returning().get()
-  const older = await generateImage({ storyboardId: composed.id, dramaId: 1, prompt: 'older composed', configId: config.id })
-  const newer = await generateImage({ storyboardId: composed.id, dramaId: 1, prompt: 'newer composed', configId: config.id })
+  const older = await generateImage({ storyboardId: composed.id, dramaId: drama.id, prompt: 'older composed', configId: config.id })
+  const newer = await generateImage({ storyboardId: composed.id, dramaId: drama.id, prompt: 'newer composed', configId: config.id })
   const olderRow = await waitFor(older, 'completed')
   const newerRow = await waitFor(newer, 'completed')
 
