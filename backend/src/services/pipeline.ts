@@ -33,7 +33,7 @@ import {
 } from './aesthetic-gates.js'
 
 export const PIPELINE_STAGES = [
-  'rewrite', 'extract', 'assets', 'storyboards', 'storyboard_frames', 'video_prompts', 'video', 'tts', 'qc', 'merge', 'summary',
+  'rewrite', 'extract', 'assets', 'storyboards', 'storyboard_frames', 'video_prompts', 'tts', 'video', 'qc', 'merge', 'summary',
 ] as const
 export type PipelineStage = typeof PIPELINE_STAGES[number]
 

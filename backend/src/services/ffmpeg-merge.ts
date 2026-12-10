@@ -12,7 +12,7 @@ import { extractVideoPoster } from '../utils/video-poster.js'
 import { ffmpeg, checkFfmpegSuite } from '../utils/ffmpeg.js'
 import { DATA_ROOT, STORAGE_ROOT } from '../utils/paths.js'
 import { buildEpisodeSubtitleCues, formatAss } from './subtitle.js'
-import { getEpisodeAlignedCues } from './episode-tts.js'
+import { collectEpisodeTtsTracks, getEpisodeAlignedCues, type EpisodeTtsTrack } from './episode-tts.js'
 import { generateEpisodeSummary } from './episode-summary.js'
 
 function toAbsPath(relativePath: string): string {
@@ -66,8 +66,64 @@ export function probeClipStream(filePath: string, fallbackDuration = 5): Promise
 }
 
 /** 判定是否需要走 filter_complex 规格归一化管线 */
-export function needsNormalizedFilterGraph(probes: ClipStreamProbe[], burnSubtitles = false): boolean {
-  if (burnSubtitles) return true
+export const LOUDNORM_FILTER = 'loudnorm=I=-16:TP=-1.5:LRA=11'
+
+export interface AudioMixPlan {
+  audioInputPaths: string[]
+  filterParts: string[]
+  outputAudioLabel: string
+  strippedNativeAudio: boolean
+}
+
+/**
+ * 第 5 单：纯函数构建音轨滤镜图。
+ * - 有 TTS 音轨（或 stripNativeAudio=true）时：完全剥离视频原生人声音轨，
+ *   以总时长静音底床 + 逐句 TTS 音轨按时间轴 adelay 混音，并做 EBU R128 响度归一。
+ * - 无 TTS 音轨时：沿用已拼接视频音轨并做响度归一。
+ */
+export function buildAudioMixFilterGraph(
+  probes: ClipStreamProbe[],
+  ttsTracks: EpisodeTtsTrack[],
+  videoInputCount: number,
+  options: { stripNativeAudio?: boolean; loudnessNormalize?: boolean } = {},
+): AudioMixPlan {
+  const loudness = options.loudnessNormalize !== false
+  const totalDur = Math.max(0.5, probes.reduce((sum, p) => sum + Math.max(0.5, p.durationSec), 0))
+  const stripNative = options.stripNativeAudio ?? ttsTracks.length > 0
+
+  if (ttsTracks.length > 0) {
+    const filterParts: string[] = []
+    const mixLabels: string[] = ['[abed]']
+    filterParts.push(`anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${totalDur.toFixed(3)},asetpts=PTS-STARTPTS[abed]`)
+    const audioInputPaths: string[] = []
+    ttsTracks.forEach((tr, i) => {
+      const inIdx = videoInputCount + i
+      audioInputPaths.push(toAbsPath(tr.audioPath))
+      const delayMs = Math.max(0, Math.round(tr.startSec * 1000))
+      filterParts.push(
+        `[${inIdx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=${delayMs}|${delayMs},asetpts=PTS-STARTPTS[tts${i}]`,
+      )
+      mixLabels.push(`[tts${i}]`)
+    })
+    filterParts.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=first:normalize=0[amix_raw]`)
+    if (loudness) {
+      filterParts.push(`[amix_raw]${LOUDNORM_FILTER}[outa]`)
+      return { audioInputPaths, filterParts, outputAudioLabel: 'outa', strippedNativeAudio: true }
+    }
+    return { audioInputPaths, filterParts, outputAudioLabel: 'amix_raw', strippedNativeAudio: true }
+  }
+
+  if (stripNative) {
+    const filterParts = [`anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${totalDur.toFixed(3)},asetpts=PTS-STARTPTS[outa]`]
+    return { audioInputPaths: [], filterParts, outputAudioLabel: 'outa', strippedNativeAudio: true }
+  }
+
+  const filterParts = loudness ? [`[acat]${LOUDNORM_FILTER}[outa]`] : []
+  return { audioInputPaths: [], filterParts, outputAudioLabel: loudness ? 'outa' : 'acat', strippedNativeAudio: false }
+}
+
+export function needsNormalizedFilterGraph(probes: ClipStreamProbe[], burnSubtitles = false, hasTtsTracks = false): boolean {
+  if (burnSubtitles || hasTtsTracks) return true
   if (probes.length === 0) return false
   const first = probes[0]
   return probes.some(p =>
@@ -220,7 +276,11 @@ async function doMerge(
     const probes = await Promise.all(
       clips.map(c => probeClipStream(toAbsPath(c.url), c.sb.duration || 5)),
     )
-    const useNormalized = needsNormalizedFilterGraph(probes, meta.burnSubtitles)
+    const ttsTracks = (await collectEpisodeTtsTracks(
+      episodeId,
+      clips.map((c, i) => ({ storyboardId: c.sb.id, durationSec: probes[i].durationSec })),
+    ).catch(() => [])).filter(tr => fs.existsSync(toAbsPath(tr.audioPath)))
+    const useNormalized = needsNormalizedFilterGraph(probes, meta.burnSubtitles, ttsTracks.length > 0)
 
     if (!useNormalized) {
       // 快速通道：全片段同分辨率、同像素格式且均有音轨
@@ -259,21 +319,35 @@ async function doMerge(
           `[${idx}:v]scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=decrease,` +
           `pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v${idx}]`,
         )
-        if (p.hasAudio) {
-          filterParts.push(
-            `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${idx}]`,
-          )
+        if (ttsTracks.length === 0) {
+          if (p.hasAudio) {
+            filterParts.push(
+              `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${idx}]`,
+            )
+          } else {
+            const dur = Math.max(0.5, p.durationSec).toFixed(3)
+            filterParts.push(
+              `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${dur},asetpts=PTS-STARTPTS[a${idx}]`,
+            )
+          }
+          concatInputs.push(`[v${idx}][a${idx}]`)
         } else {
-          const dur = Math.max(0.5, p.durationSec).toFixed(3)
-          filterParts.push(
-            `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${dur},asetpts=PTS-STARTPTS[a${idx}]`,
-          )
+          concatInputs.push(`[v${idx}]`)
         }
-        concatInputs.push(`[v${idx}][a${idx}]`)
       })
 
       let finalVideoLabel = 'vcat'
-      filterParts.push(`${concatInputs.join('')}concat=n=${probes.length}:v=1:a=1[vcat][outa]`)
+      if (ttsTracks.length > 0) {
+        filterParts.push(`${concatInputs.join('')}concat=n=${probes.length}:v=1:a=0[vcat]`)
+      } else {
+        filterParts.push(`${concatInputs.join('')}concat=n=${probes.length}:v=1:a=1[vcat][acat]`)
+      }
+      const audioPlan = buildAudioMixFilterGraph(probes, ttsTracks, probes.length, {
+        stripNativeAudio: ttsTracks.length > 0,
+        loudnessNormalize: true,
+      })
+      filterParts.push(...audioPlan.filterParts)
+      const finalAudioLabel = audioPlan.outputAudioLabel
 
       if (meta.burnSubtitles) {
         // 阶段 3：本集已有逐句 TTS 音频时优先按句对齐时间轴（逐句时长累加）；
@@ -299,11 +373,14 @@ async function doMerge(
         for (const p of probes) {
           cmd = cmd.input(p.filePath)
         }
+        for (const audioAbs of audioPlan.audioInputPaths) {
+          cmd = cmd.input(audioAbs)
+        }
         cmd
           .complexFilter(filterParts.join(';'))
           .outputOptions([
             '-map', `[${finalVideoLabel}]`,
-            '-map', '[outa]',
+            '-map', `[${finalAudioLabel}]`, 
             '-c:v', 'libx264',
             '-preset', 'medium',
             '-crf', '23',
