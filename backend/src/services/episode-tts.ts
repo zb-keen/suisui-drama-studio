@@ -21,6 +21,7 @@ import { now } from '../utils/response.js'
 import { getAbsolutePath } from '../utils/storage.js'
 import { getTTSAdapter } from './adapters/registry.js'
 import { getCharacterVoice } from './character-voices.js'
+import { recordTtsCost } from './cost-ledger.js'
 import { buildAlignedSubtitleCues, extractDialogueFromDescription, type SubtitleCue } from './subtitle.js'
 
 export const DEFAULT_TTS_PROVIDER = 'dryrun'
@@ -171,8 +172,13 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
           voiceProvider: provider, voiceId, voiceParams: paramsJson, idempotencyKey: key,
           audioAssetId: null, durationSec: null, status: 'failed', updatedAt: ts,
         }
+        let failedLineId: number | null = existing?.id ?? null
         if (existing) await db.update(schema.storyboardLines).set(values).where(eq(schema.storyboardLines.id, existing.id))
-        else await db.insert(schema.storyboardLines).values({ ...values, createdAt: ts })
+        else failedLineId = getInsertId(await db.insert(schema.storyboardLines).values({ ...values, createdAt: ts }))
+        await recordTtsCost({
+          lineId: failedLineId, storyboardId: sb.id, episodeId, dramaId: episode.dramaId,
+          provider, voiceId, durationSec: null, status: 'failed',
+        })
         continue
       }
 
@@ -212,6 +218,10 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
       } else {
         lineId = getInsertId(await db.insert(schema.storyboardLines).values({ ...values, createdAt: ts }))
       }
+      await recordTtsCost({
+        lineId, storyboardId: sb.id, episodeId, dramaId: episode.dramaId,
+        provider, voiceId, durationSec: result.durationSec, status: 'success',
+      })
       summary.synthesized++
       const [row] = await db.select().from(schema.storyboardLines).where(eq(schema.storyboardLines.id, lineId))
       summary.lines.push(toLineView(row))

@@ -22,6 +22,7 @@
  * 驳回后重做再呈报开新一轮（round+1），旧门保留不删；关联 run 在驳回时置 needs_attention，
  * resume 时在原门前重新开门呈报——「回到对应环节」靠门前 stage 保留 + 新一轮门实现。
  */
+import { createHash } from 'node:crypto'
 import { and, asc, desc, eq } from 'drizzle-orm'
 import { db, getInsertId, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
@@ -58,8 +59,21 @@ export interface GatePacket {
   summary: string
   materials: GateMaterial[]
   warnings: string[]
+  /** 第 2 单：材料快照哈希，决断后若底层资产/分镜变更则门自动失效，需重新呈报 */
+  material_hash?: string
   /** G2 专用：逐角色候选与当前绑定，供决断 selections 校验与界面单选 */
   characters?: GateVoiceCharacter[]
+}
+
+export function computeGateMaterialHash(materials: GateMaterial[]): string {
+  const normalized = materials.map(m => ({
+    kind: m.kind,
+    label: m.label,
+    path: m.path ?? null,
+    text: m.text ?? null,
+    ref: m.ref ?? null,
+  }))
+  return createHash('sha256').update(JSON.stringify(normalized)).digest('hex')
 }
 
 export interface GateVoiceCandidate {
@@ -148,7 +162,14 @@ function isApprovedStatus(status: string | undefined | null): boolean {
  */
 export async function isGateSatisfied(gateType: GateType, scope: { dramaId: number; episodeId?: number | null }): Promise<boolean> {
   const gate = await latestGate(gateType, scope)
-  if (gate && isApprovedStatus(gate.status)) return true
+  if (gate && isApprovedStatus(gate.status)) {
+    const approvedHash = gate.packet?.material_hash
+    if (approvedHash) {
+      const currentPacket = await buildGatePacket(gateType, scope)
+      if (currentPacket.material_hash !== approvedHash) return false
+    }
+    return true
+  }
   if (gateType === 'G2_voice_lock') {
     const chars = await dramaCharacters(scope.dramaId)
     if (!chars.length) return false
@@ -170,6 +191,11 @@ async function dramaCharacters(dramaId: number) {
 // ─── 待决断包构建（材料清单＋上下文摘要，全部读现行落库状态） ──────────────────
 
 export async function buildGatePacket(gateType: GateType, scope: { dramaId: number; episodeId?: number | null }): Promise<GatePacket> {
+  const packet = await buildGatePacketRaw(gateType, scope)
+  return { ...packet, material_hash: computeGateMaterialHash(packet.materials) }
+}
+
+async function buildGatePacketRaw(gateType: GateType, scope: { dramaId: number; episodeId?: number | null }): Promise<GatePacket> {
   const { dramaId, episodeId } = scope
   const [drama] = await db.select().from(schema.dramas).where(eq(schema.dramas.id, dramaId))
   if (!drama) throw new Error('剧目不存在')

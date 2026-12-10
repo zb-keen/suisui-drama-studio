@@ -24,7 +24,7 @@
 import { asc, desc, eq } from 'drizzle-orm'
 import { db, getInsertId, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
-import { getEpisodeCosts } from './cost-ledger.js'
+import { checkEpisodeBudget, getEpisodeCosts } from './cost-ledger.js'
 import { runAutoStoryboardQc, type ClipProbe } from './storyboard-qc.js'
 import { extractDialogueFromDescription } from './subtitle.js'
 import { listEpisodeLines } from './episode-tts.js'
@@ -308,6 +308,13 @@ async function driveLoop(runId: number, executors: PipelineExecutors): Promise<R
       }
     }
 
+    if (budget != null && (stage === 'video' || stage === 'tts')) {
+      const bcheck = await checkEpisodeBudget(episode.id, budget)
+      if (!bcheck.ok) {
+        return patchRun(runId, { status: 'needs_attention', error: bcheck.reason! },
+          logEntry(stage, 'needs_attention', bcheck.reason!))
+      }
+    }
     run = await patchRun(runId, { stage, status: 'running' }, logEntry(stage, 'start'))
     try {
       await executeStage(stage, run, episode, executors)
@@ -386,9 +393,9 @@ async function regenRejected(
       return { run: current, blocked: true }
     }
     if (budget != null) {
-      const costs = await getEpisodeCosts(episode.id)
-      if (costs.total_cost >= budget) {
-        const reason = `集成本账本已达预算上限：已花 ${costs.total_cost} ≥ 预算 ${budget}；未过审镜：${rejected.map(sb => `镜${sb.storyboardNumber}（${sb.qcReason || '质检驳回'}）`).join('；')}`
+      const bcheck = await checkEpisodeBudget(episode.id, budget)
+      if (!bcheck.ok) {
+        const reason = `${bcheck.reason}；未过审镜：${rejected.map(sb => `镜${sb.storyboardNumber}（${sb.qcReason || '质检驳回'}）`).join('；')}`
         current = await patchRun(current.id, { status: 'needs_attention', error: reason },
           logEntry('qc', 'needs_attention', reason))
         return { run: current, blocked: true }
@@ -418,7 +425,26 @@ async function regenRejected(
  * 启动一集的自动驾驶。若该集已有未终结 run（暂停/检查点/needs_attention），直接返回它（不另起）。
  * 对已有部分进度的集（手点已完成若干步），完成性检查会从第一个未完成步接着跑。
  */
+const activeEpisodeLocks = new Set<number>()
+const activeRunLocks = new Set<number>()
+
 export async function startEpisodePipeline(
+  episodeId: number,
+  executors: PipelineExecutors,
+  options: PipelineOptions = {},
+): Promise<ReturnType<typeof presentRun>> {
+  if (activeEpisodeLocks.has(episodeId)) {
+    throw new Error(`第 ${episodeId} 集流水线正在启动/运行中，禁止并发重复发车`)
+  }
+  activeEpisodeLocks.add(episodeId)
+  try {
+    return await startEpisodePipelineInner(episodeId, executors, options)
+  } finally {
+    activeEpisodeLocks.delete(episodeId)
+  }
+}
+
+async function startEpisodePipelineInner(
   episodeId: number,
   executors: PipelineExecutors,
   options: PipelineOptions = {},
@@ -477,15 +503,38 @@ export async function resumePipeline(
   executors: PipelineExecutors,
   opts: { approve?: boolean; by?: string } = {},
 ) {
+  if (activeRunLocks.has(runId)) {
+    throw new Error(`run #${runId} 正在执行中，禁止并发 resume`)
+  }
+  activeRunLocks.add(runId)
+  try {
+    return await resumePipelineInner(runId, executors, opts)
+  } finally {
+    activeRunLocks.delete(runId)
+  }
+}
+
+async function resumePipelineInner(
+  runId: number,
+  executors: PipelineExecutors,
+  opts: { approve?: boolean; by?: string } = {},
+) {
   let run = await getRun(runId)
   if (run.status === 'completed') return presentRun(run)
+  if (run.status === 'running') {
+    throw new Error(`run #${runId} 当前处于 running 状态，禁止重复 resume`)
+  }
   const cps = parseJson<Checkpoints>(run.checkpoints, {})
   if (run.status === 'awaiting_asset_approval') {
-    // G1 视觉定版门：门已由决断接口通过 → 直接放行；门待决断 → 须 approve（决断在此落库）
+    // G1 视觉定版门：必须存在真实门记录且已决断通过（或本次 approve 落库），禁止无门/驳回门偷过
     const gate = await latestGate('G1_visual_lock', { dramaId: run.dramaId ?? 0, episodeId: run.episodeId })
-    if (gate?.status === 'awaiting') {
+    if (!gate) throw new Error('检查点1（G1 视觉定版门）缺失门记录，禁止无门放行')
+    if (gate.status === 'rejected') throw new Error('G1 视觉定版门已被驳回：请先重做资产并重新呈报')
+    if (gate.status === 'awaiting') {
       if (!opts.approve) throw new Error('检查点1（G1 视觉定版门）待决断：请先在决断入口决断，或以 approve=true 放行')
       await decideGate(gate.id, { decision: 'approved', by: opts.by || 'user' })
+    } else if (gate.status !== 'approved' && gate.status !== 'approved_with_notes') {
+      throw new Error(`G1 视觉定版门状态异常（${gate.status}），禁止放行`)
     }
     cps.asset_approved = true
     delete cps.pending_gate_id
@@ -493,11 +542,15 @@ export async function resumePipeline(
       checkpoints: JSON.stringify(cps), status: 'running', stage: 'storyboards', mode: 'auto', paused: 0, pausedBy: null,
     }, logEntry('asset_approval', 'approved', `由 ${opts.by || 'user'} 批准资产定版，交回自动驾驶`))
   } else if (run.status === 'awaiting_final_review') {
-    // G4 成片终审门：口径同 G1
+    // G4 成片终审门：口径同 G1，必须有真实门记录且决断通过
     const gate = await latestGate('G4_final_review', { dramaId: run.dramaId ?? 0, episodeId: run.episodeId })
-    if (gate?.status === 'awaiting') {
+    if (!gate) throw new Error('检查点2（G4 成片终审门）缺失门记录，禁止无门放行')
+    if (gate.status === 'rejected') throw new Error('G4 成片终审门已被驳回：请先返工并重新呈报')
+    if (gate.status === 'awaiting') {
       if (!opts.approve) throw new Error('检查点2（G4 成片终审门）待决断：请先在决断入口决断，或以 approve=true 放行')
       await decideGate(gate.id, { decision: 'approved', by: opts.by || 'user' })
+    } else if (gate.status !== 'approved' && gate.status !== 'approved_with_notes') {
+      throw new Error(`G4 成片终审门状态异常（${gate.status}），禁止放行`)
     }
     cps.final_approved = true
     delete cps.pending_gate_id
@@ -508,14 +561,16 @@ export async function resumePipeline(
       logEntry('completed', 'done', '全流程完成'))
     return presentRun(done)
   } else if (run.status === 'awaiting_human') {
-    // G0/G2/G3 停车：待决断包在 aesthetic_gates，决断走同一 decideGate。
-    // 门已决断通过（决断接口先行）→ 直接交回；门仍待决断 → 须 approve（决断在此落库）。
+    // G0/G2/G3 停车：必须存在 pending_gate_id 对应门且已通过或本次 approve
     const gate = cps.pending_gate_id ? await getGate(cps.pending_gate_id) : null
-    if (gate?.status === 'awaiting') {
+    if (!gate) throw new Error('awaiting_human 缺失关联审美门记录，禁止无门放行')
+    if (gate.status === 'awaiting') {
       if (!opts.approve) throw new Error(`${gate.gate_title} 待决断（待决断包 #${gate.id}）：请先决断，或以 approve=true 放行`)
       await decideGate(gate.id, { decision: 'approved', by: opts.by || 'user' })
-    } else if (gate && gate.status === 'rejected') {
+    } else if (gate.status === 'rejected') {
       throw new Error(`${gate.gate_title} 已被驳回：请先重做对应环节，再 resume 重新呈报`)
+    } else if (gate.status !== 'approved' && gate.status !== 'approved_with_notes') {
+      throw new Error(`${gate.gate_title} 状态异常（${gate.status}），禁止放行`)
     }
     delete cps.pending_gate_id
     run = await patchRun(runId, {
