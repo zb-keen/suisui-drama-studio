@@ -27,7 +27,10 @@ import { and, asc, desc, eq } from 'drizzle-orm'
 import { db, getInsertId, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
 import { appendBibleDecisionLog, getSeriesBible } from './series-bible.js'
+import fs from 'node:fs'
 import { getCharacterVoice, upsertCharacterVoice } from './character-voices.js'
+import { probeClipStream, type ClipStreamProbe } from './ffmpeg-merge.js'
+import { resolveClipAbsPath } from './storyboard-qc.js'
 
 export const GATE_TYPES = [
   'G0_outline', 'G1_visual_lock', 'G2_voice_lock', 'G3_first_storyboards', 'G4_final_review',
@@ -55,15 +58,39 @@ export interface GateMaterial {
   ref?: Record<string, unknown> // 业务引用（owner/character/storyboard id 等）
 }
 
+export interface GateQualityCheck {
+  key: string
+  label: string
+  passed: boolean
+  hard: boolean
+  detail: string
+}
+
+export interface G4MeasuredMetrics {
+  duration_sec: number | null
+  width: number | null
+  height: number | null
+  has_audio: boolean | null
+  total_shots: number
+  passed_shots: number
+  dryrun_lines: number
+}
+
 export interface GatePacket {
   summary: string
   materials: GateMaterial[]
   warnings: string[]
   /** 第 2 单：材料快照哈希，决断后若底层资产/分镜变更则门自动失效，需重新呈报 */
   material_hash?: string
+  /** 第 8 单：G4 实测元数据（禁止用未实测的旧字段凑数） */
+  measured_metrics?: G4MeasuredMetrics
+  /** 第 8 单：G4 质量清单（判级只按质量清单，流程跑通不算过门） */
+  quality_checklist?: GateQualityCheck[]
   /** G2 专用：逐角色候选与当前绑定，供决断 selections 校验与界面单选 */
   characters?: GateVoiceCharacter[]
 }
+
+export type GateMediaProbe = (absPath: string, fallbackDuration?: number) => Promise<Pick<ClipStreamProbe, 'durationSec' | 'width' | 'height' | 'hasAudio'>>
 
 export function computeGateMaterialHash(materials: GateMaterial[]): string {
   const normalized = materials.map(m => ({
@@ -190,12 +217,20 @@ async function dramaCharacters(dramaId: number) {
 
 // ─── 待决断包构建（材料清单＋上下文摘要，全部读现行落库状态） ──────────────────
 
-export async function buildGatePacket(gateType: GateType, scope: { dramaId: number; episodeId?: number | null }): Promise<GatePacket> {
-  const packet = await buildGatePacketRaw(gateType, scope)
+export async function buildGatePacket(
+  gateType: GateType,
+  scope: { dramaId: number; episodeId?: number | null },
+  opts: { probe?: GateMediaProbe } = {},
+): Promise<GatePacket> {
+  const packet = await buildGatePacketRaw(gateType, scope, opts)
   return { ...packet, material_hash: computeGateMaterialHash(packet.materials) }
 }
 
-async function buildGatePacketRaw(gateType: GateType, scope: { dramaId: number; episodeId?: number | null }): Promise<GatePacket> {
+async function buildGatePacketRaw(
+  gateType: GateType,
+  scope: { dramaId: number; episodeId?: number | null },
+  opts: { probe?: GateMediaProbe } = {},
+): Promise<GatePacket> {
   const { dramaId, episodeId } = scope
   const [drama] = await db.select().from(schema.dramas).where(eq(schema.dramas.id, dramaId))
   if (!drama) throw new Error('剧目不存在')
@@ -330,20 +365,110 @@ async function buildGatePacketRaw(gateType: GateType, scope: { dramaId: number; 
     }
   }
 
-  // G4_final_review
+  // G4_final_review — 第 8 单：实测回读元数据 + 质量清单硬判级
   if (episodeId == null) throw new Error('G4 成片终审门需要 episode_id')
   const [episode] = await db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId))
   if (!episode) throw new Error('集不存在')
+  const sbs = (await db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId))
+    .orderBy(asc(schema.storyboards.storyboardNumber))).filter(sb => !sb.deletedAt)
+  const passedShots = sbs.filter(sb => sb.qcStatus === 'passed').length
+  const lines = await db.select().from(schema.storyboardLines)
+    .where(eq(schema.storyboardLines.episodeId, episodeId))
+  const dryrunLines = lines.filter(l => String(l.voiceProvider || '').toLowerCase() === 'dryrun').length
+
+  let probed: Pick<ClipStreamProbe, 'durationSec' | 'width' | 'height' | 'hasAudio'> | null = null
+  if (episode.videoUrl) {
+    const abs = resolveClipAbsPath(episode.videoUrl)
+    if (fs.existsSync(abs)) {
+      const probeFn = opts.probe ?? probeClipStream
+      probed = await probeFn(abs, episode.duration || 0)
+    }
+  }
+
+  const measured: G4MeasuredMetrics = {
+    duration_sec: probed ? Number(probed.durationSec.toFixed(2)) : null,
+    width: probed?.width ?? null,
+    height: probed?.height ?? null,
+    has_audio: probed?.hasAudio ?? null,
+    total_shots: sbs.length,
+    passed_shots: passedShots,
+    dryrun_lines: dryrunLines,
+  }
+
+  const ar = String(drama.aspectRatio || '').trim()
+  const expectsPortrait = ar === '9:16' || ar === '3:4' || ar === '2:3'
+  const expectsLandscape = ar === '16:9' || ar === '4:3' || ar === '21:9'
+  const arOk = !probed
+    ? false
+    : expectsPortrait
+      ? probed.height > probed.width
+      : expectsLandscape
+        ? probed.width > probed.height
+        : true
+
+  const checklist: GateQualityCheck[] = [
+    {
+      key: 'video_file_present',
+      label: '成片文件实测存在且时长 > 0',
+      passed: Boolean(probed && probed.durationSec > 0),
+      hard: true,
+      detail: probed ? `实测时长 ${probed.durationSec.toFixed(2)}s` : '成片文件缺失或不可探测',
+    },
+    {
+      key: 'all_shots_qc_passed',
+      label: '全集分镜 QC 全部通过',
+      passed: sbs.length > 0 && passedShots === sbs.length,
+      hard: true,
+      detail: `已过审 ${passedShots}/${sbs.length} 镜`,
+    },
+    {
+      key: 'real_audio_present',
+      label: '真实音轨存在且无 dryrun 占位配音',
+      passed: Boolean(probed?.hasAudio) && dryrunLines === 0,
+      hard: true,
+      detail: `音轨=${probed?.hasAudio ? '有' : '无'}，dryrun 台词=${dryrunLines} 句`,
+    },
+    {
+      key: 'aspect_ratio_consistent',
+      label: '成片画幅方向匹配剧目设定',
+      passed: arOk,
+      hard: true,
+      detail: probed ? `剧目 ${ar || '未设'}，实测 ${probed.width}x${probed.height}` : '成片未探测，画幅未知',
+    },
+    {
+      key: 'cover_present',
+      label: '封面图已设置',
+      passed: Boolean(episode.thumbnail),
+      hard: false,
+      detail: episode.thumbnail ? `封面：${episode.thumbnail}` : '封面图未设置',
+    },
+  ]
+
   materials.push({ kind: 'video', label: `整集样片 · 第 ${episode.episodeNumber} 集《${episode.title}》`, path: episode.videoUrl, ref: { episode_id: episodeId } })
   materials.push({ kind: 'image', label: '封面图', path: episode.thumbnail, ref: { episode_id: episodeId } })
   materials.push({
-    kind: 'text', label: '标题与集信息',
-    text: [`剧名：${drama.title}`, `集：第 ${episode.episodeNumber} 集`, `标题：${episode.title}`, `时长：${episode.duration ?? 0}s`, `分辨率：${episode.resolution || '（未填）'}`].join('\n'),
+    kind: 'text', label: '实测元数据与质量清单',
+    text: [
+      `剧名：${drama.title}`,
+      `集：第 ${episode.episodeNumber} 集 · ${episode.title}`,
+      `实测时长：${measured.duration_sec != null ? `${measured.duration_sec}s` : '（未实测/文件缺失）'}`,
+      `实测分辨率：${measured.width && measured.height ? `${measured.width}x${measured.height}` : '（未实测）'}`,
+      `镜数（QC通过/总镜数）：${measured.passed_shots}/${measured.total_shots}`,
+      `音轨：${measured.has_audio === true ? '有' : measured.has_audio === false ? '无' : '未知'}（dryrun 配音 ${measured.dryrun_lines} 句）`,
+    ].join('\n'),
     ref: { episode_id: episodeId },
   })
-  if (!episode.videoUrl) warnings.push('整集样片（episodes.video_url）尚未生成')
-  if (!episode.thumbnail) warnings.push('封面图（episodes.thumbnail）未设置')
-  return { summary: `《${drama.title}》第 ${episode.episodeNumber} 集终审：样片、封面与标题成套过目，过门后才许标记成片。`, materials, warnings }
+  for (const item of checklist) {
+    if (!item.passed) warnings.push(`${item.hard ? '[硬门槛] ' : ''}${item.label}：${item.detail}`)
+  }
+  return {
+    summary: `《${drama.title}》第 ${episode.episodeNumber} 集终审：按实测元数据与质量清单判级，过门后才许标记成片。`,
+    materials,
+    warnings,
+    measured_metrics: measured,
+    quality_checklist: checklist,
+  }
 }
 
 // ─── 开门（幂等）与决断 ────────────────────────────────────────────────────────
@@ -422,6 +547,12 @@ export async function decideGate(gateId: number, input: DecideGateInput): Promis
 
   if (row.gateType === 'G2_voice_lock' && input.decision !== 'rejected') {
     await applyVoiceSelections(row.dramaId, packet, input.selections)
+  }
+  if (row.gateType === 'G4_final_review' && input.decision !== 'rejected') {
+    const failedHard = (packet?.quality_checklist || []).filter(item => item.hard && !item.passed)
+    if (failedHard.length > 0) {
+      throw new Error(`G4 质量清单硬项未达标，禁止通过（流程跑通不算过门）：${failedHard.map(i => `${i.label}（${i.detail}）`).join('；')}`)
+    }
   }
 
   const ts = now()

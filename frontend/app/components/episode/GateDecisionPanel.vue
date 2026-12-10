@@ -43,8 +43,8 @@
           <figcaption>
             <span>{{ m.label }}</span>
             <pre v-if="m.kind === 'text' && m.text" class="gate-text">{{ m.text }}</pre>
-            <span v-else-if="!m.path" class="gate-missing">（材料缺失）</span>
-            <span v-else-if="m.text" class="gate-desc">{{ m.text }}</span>
+            <span v-else-if="m.kind !== 'text' && m.text" class="gate-desc">{{ m.text }}</span>
+            <span v-if="(m.kind === 'text' && !m.text) || (m.kind !== 'text' && !m.path)" class="gate-missing">（材料缺失）</span>
           </figcaption>
         </figure>
       </div>
