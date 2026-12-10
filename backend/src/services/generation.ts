@@ -313,7 +313,7 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
       referenceAudioUrls: params.referenceAudioUrls,
       referenceFileUrl: params.referenceFileUrl,
       referenceLinkUrl: params.referenceLinkUrl,
-      generateAudio: params.generateAudio === false ? 0 : 1,
+      generateAudio: params.generateAudio === true ? 1 : 0,
       duration: params.duration,
       aspectRatio,
       // 统一存为项目内部格式，各适配器再转换为官方大小写与枚举。

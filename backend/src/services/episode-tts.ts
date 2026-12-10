@@ -226,6 +226,18 @@ export async function synthesizeEpisodeAudio(episodeId: number, providerOverride
       const [row] = await db.select().from(schema.storyboardLines).where(eq(schema.storyboardLines.id, lineId))
       summary.lines.push(toLineView(row))
     }
+    // 第 5 单：TTS 时长前置——以本镜实际配音总时长定每镜时长基准（含 0.6s 呼吸余量，下限 2s）
+    const sbLines = await db.select().from(schema.storyboardLines)
+      .where(eq(schema.storyboardLines.storyboardId, sb.id))
+    const doneDur = sbLines
+      .filter(l => l.status === 'done' && l.durationSec && l.durationSec > 0)
+      .reduce((acc, l) => acc + Number(l.durationSec), 0)
+    if (doneDur > 0) {
+      const targetDuration = deriveDurationFromTts(doneDur)
+      await db.update(schema.storyboards)
+        .set({ duration: targetDuration, updatedAt: now() })
+        .where(eq(schema.storyboards.id, sb.id))
+    }
   }
   return summary
 }
@@ -261,4 +273,53 @@ export async function getEpisodeAlignedCues(episodeId: number): Promise<Subtitle
       startSec: base + used,
     }
   }))
+}
+
+/** 第 5 单：按配音总时长推导单镜时长基准（上取整 + 0.6s 呼吸余量，下限 2s） */
+export function deriveDurationFromTts(totalSpeechSec: number): number {
+  return Math.max(2, Math.ceil(totalSpeechSec + 0.6))
+}
+
+export interface EpisodeTtsTrack {
+  storyboardId: number
+  lineIndex: number
+  audioPath: string
+  startSec: number
+  durationSec: number
+}
+
+/** 第 5 单：按拼接镜头时间轴收集可混入的真实 TTS 音轨（自动排除 dryrun/无文件行） */
+export async function collectEpisodeTtsTracks(
+  episodeId: number,
+  clips: { storyboardId: number; durationSec: number }[],
+): Promise<EpisodeTtsTrack[]> {
+  const lines = await listEpisodeLines(episodeId)
+  if (!lines.length) return []
+  const shotStart = new Map<number, number>()
+  let cursor = 0
+  for (const c of clips) {
+    shotStart.set(c.storyboardId, cursor)
+    cursor += Math.max(0.5, c.durationSec)
+  }
+  const inShotOffset = new Map<number, number>()
+  const tracks: EpisodeTtsTrack[] = []
+  for (const line of lines) {
+    if (line.status !== 'done' || !line.audio_asset_id || !line.duration_sec || line.duration_sec <= 0) continue
+    if (String(line.voice_provider || '').toLowerCase() === 'dryrun') continue
+    if (!shotStart.has(line.storyboard_id)) continue
+    const [asset] = await db.select().from(schema.assets).where(eq(schema.assets.id, line.audio_asset_id))
+    const relPath = asset?.localPath || asset?.url
+    if (!relPath) continue
+    const base = shotStart.get(line.storyboard_id)!
+    const used = inShotOffset.get(line.storyboard_id) ?? 0
+    inShotOffset.set(line.storyboard_id, used + line.duration_sec)
+    tracks.push({
+      storyboardId: line.storyboard_id,
+      lineIndex: line.line_index,
+      audioPath: relPath,
+      startSec: base + used,
+      durationSec: line.duration_sec,
+    })
+  }
+  return tracks
 }

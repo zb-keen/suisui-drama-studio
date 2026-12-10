@@ -16,7 +16,7 @@ import { getSeriesBibleRow } from './series-bible.js'
 import { extractDialogueFromDescription } from './subtitle.js'
 
 export interface PreflightCheck {
-  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency' | 'storyboard_frame_locked'
+  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency' | 'storyboard_frame_locked' | 'lipsync_policy'
   label: string
   passed: boolean
   details: string[]
@@ -71,6 +71,52 @@ async function collectRefAssets(sb: typeof schema.storyboards.$inferSelect): Pro
     }
   }
   return refs
+}
+
+
+export type LipsyncStrategy = 'shot_type_avoidance' | 'lipsync_driven'
+
+export interface LipsyncPolicyResult {
+  passed: boolean
+  strategy: LipsyncStrategy | 'not_applicable'
+  detail: string
+}
+
+/**
+ * 第 5 单 · 口型策略硬规矩（默认选择：景别规避 shot_type_avoidance；显式声明 lipsync_driven 放行）：
+ * 写实风格 + 有台词 + 正面特写/近景时，若既无景别规避（背影/过肩/侧脸/反应镜/画外音），
+ * 也未声明 lipsync_driven 口型驱动，则预检直接拦截，防止「嘴不动/乱张嘴」废片。
+ */
+export function evaluateLipsyncPolicy(input: {
+  style?: string | null
+  shotType?: string | null
+  description?: string | null
+  videoPrompt?: string | null
+}): LipsyncPolicyResult {
+  const isRealistic = /(写实|真人|photoreal|realistic|cinematic)/i.test(String(input.style || ''))
+  if (!isRealistic) {
+    return { passed: true, strategy: 'not_applicable', detail: '非写实风格，跳过口型策略拦截' }
+  }
+  const dialogue = extractDialogueFromDescription(input.description || '')
+  if (!dialogue.length) {
+    return { passed: true, strategy: 'not_applicable', detail: '本镜无台词，跳过口型策略拦截' }
+  }
+  const combined = `${input.shotType || ''} ${input.description || ''} ${input.videoPrompt || ''}`
+  if (/(lipsync_driven|口型驱动|数字人口型)/i.test(combined)) {
+    return { passed: true, strategy: 'lipsync_driven', detail: '已显式声明口型驱动（lipsync_driven）' }
+  }
+  if (/(背影|过肩|ots|侧脸|侧面|背对|反应镜|空镜|远景|全景|画外音|旁白|vo)/i.test(combined)) {
+    return { passed: true, strategy: 'shot_type_avoidance', detail: '已落实景别规避（背影/过肩/侧脸/反应镜/画外音）' }
+  }
+  const isCloseShot = /(特写|大特写|近景|close[- ]?up|正面说话)/i.test(combined)
+  if (isCloseShot) {
+    return {
+      passed: false,
+      strategy: 'shot_type_avoidance',
+      detail: '写实风格正面说话特写未落实口型策略：请改为景别规避（过肩/背影/侧脸/反应镜）或显式声明 lipsync_driven 口型驱动',
+    }
+  }
+  return { passed: true, strategy: 'shot_type_avoidance', detail: '中远景说话镜头，符合景别规避口型策略' }
 }
 
 export async function preflightStoryboard(storyboardId: number, kind: 'image' | 'video' = 'video'): Promise<StoryboardPreflight> {
@@ -156,11 +202,22 @@ export async function preflightStoryboard(storyboardId: number, kind: 'image' | 
       ? [`分镜图已锁定：${framePath}`]
       : ['分镜图尚未生成并锁定（first_frame_image / composed_image 为空），禁止跳过分镜图直接生视频'])
 
+  // 5. 第 5 单：写实正面说话特写口型策略检查
+  const [drama] = await db.select({ style: schema.dramas.style }).from(schema.dramas)
+    .where(eq(schema.dramas.id, episode.dramaId))
+  const lipsync = evaluateLipsyncPolicy({
+    style: drama?.style,
+    shotType: sb.shotType,
+    description: sb.description,
+    videoPrompt: sb.videoPrompt,
+  })
+
   const checks: PreflightCheck[] = [
     { key: 'assets_ready', label: '资产齐备（角色/场景/道具三锚有图且已钉版）', passed: assetsOk, details: assetDetails },
     { key: 'prompt_complete', label: '提示词完整（final_prompt / video_prompt 非空）', passed: promptOk, details: promptDetails },
     { key: 'bible_consistency', label: '圣经一致（圣经存在、角色在表内、有台词角色已定嗓）', passed: bibleOk, details: bibleDetails },
     { key: 'storyboard_frame_locked', label: '分镜图已先行生成并锁定', passed: frameOk, details: frameDetails },
+    { key: 'lipsync_policy', label: '写实正面说话口型策略（景别规避或 lipsync_driven）', passed: lipsync.passed, details: [lipsync.detail] },
   ]
   return { storyboard_id: sb.id, passed: checks.every(ch => ch.passed), checks }
 }
