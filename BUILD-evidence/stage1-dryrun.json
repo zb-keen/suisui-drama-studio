@@ -1,0 +1,84 @@
+{
+  "stage": 1,
+  "dryrun": true,
+  "external_api_called": false,
+  "db": "temporary sqlite (tmpdir)",
+  "assertions": [
+    {
+      "name": "角色定妆主图登记为 v1",
+      "pass": true,
+      "detail": "version=1 slot=main_portrait"
+    },
+    {
+      "name": "分镜首次钉版钉住角色 v1",
+      "pass": true,
+      "detail": "pin.asset_version_id=1 v1.id=1"
+    },
+    {
+      "name": "角色定妆主图再登记为 v2（旧版保留）",
+      "pass": true,
+      "detail": "version=2"
+    },
+    {
+      "name": "按 pins 解析返回 v1 路径而非 v2",
+      "pass": true,
+      "detail": "[\"images/fake/char-v1.png\"]"
+    },
+    {
+      "name": "生图回写自动登记 v3 且业务表 image_url 更新",
+      "pass": true,
+      "detail": "history=v1:images/fake/char-v1.png,v2:images/fake/char-v2.png,v3:images/fake/char-v3.png image_url=images/fake/char-v3.png"
+    },
+    {
+      "name": "v3 出现后 pins 解析仍返回 v1（不取最新版）",
+      "pass": true,
+      "detail": "[\"images/fake/char-v1.png\"]"
+    },
+    {
+      "name": "显式改钉到 v2 后解析返回 v2",
+      "pass": true,
+      "detail": "pin=2 resolved=[\"images/fake/char-v2.png\"]"
+    },
+    {
+      "name": "造型版本历史完整 [v1,v2] 且旧版可回溯",
+      "pass": true,
+      "detail": "v1:images/fake/styling-v1.png,v2:images/fake/styling-v2.png"
+    },
+    {
+      "name": "带造型的分镜钉版优先钉造型当前版 v2",
+      "pass": true,
+      "detail": "pin=images/fake/styling-v2.png"
+    },
+    {
+      "name": "场景 bible 五层写入且 version 推进到 2",
+      "pass": true,
+      "detail": "layers=geometry/materials/lighting/fixed_variable/state_notes version=2"
+    },
+    {
+      "name": "新分镜钉住场景 v1",
+      "pass": true,
+      "detail": "pin=6 v1.id=6"
+    },
+    {
+      "name": "场景版本历史完整 [v1,v2]，scenes.version 随登记推进到 4",
+      "pass": true,
+      "detail": "history=v1,v2 scene.version=4"
+    },
+    {
+      "name": "场景 v2 出现后已钉分镜仍解析 v1（且场景图排第一）",
+      "pass": true,
+      "detail": "[\"images/fake/scene-v1.png\",\"images/fake/char-v3.png\"]"
+    },
+    {
+      "name": "按 id 取指定版本（v1 仍可回溯）",
+      "pass": true,
+      "detail": "fetched v1:images/fake/char-v1.png"
+    }
+  ],
+  "summary": {
+    "total": 14,
+    "pass": 14,
+    "fail": 0
+  },
+  "finished_at": "2026-12-10T02:01:22.117Z"
+}

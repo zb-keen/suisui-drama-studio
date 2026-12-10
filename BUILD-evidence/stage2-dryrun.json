@@ -1,0 +1,79 @@
+{
+  "stage": 2,
+  "dryrun": true,
+  "external_api_called": false,
+  "db": "temporary sqlite (tmpdir)",
+  "assertions": [
+    {
+      "name": "圣经写入且 JSON 字段可解析",
+      "pass": true,
+      "detail": "worldview=修仙世界青云门，灵气复苏第三十年，门派以铃音辨敌友。 facts=[\"青云门以铃音辨敌友\"]"
+    },
+    {
+      "name": "伏笔登记为 planted",
+      "pass": true,
+      "detail": "status=planted planted_episode_id=1"
+    },
+    {
+      "name": "摘要落库（source=auto，含摘要与 key_facts）",
+      "pass": true,
+      "detail": "source=auto key_facts=[\"穗穗拾得旧铜铃，铃身刻「归」字\"]"
+    },
+    {
+      "name": "key_facts 追加进圣经 facts（原事实保留）",
+      "pass": true,
+      "detail": "facts=[\"青云门以铃音辨敌友\",\"穗穗拾得旧铜铃，铃身刻「归」字\"]"
+    },
+    {
+      "name": "原伏笔按 payoff 翻转为 paid_off 且回收集=第 1 集",
+      "pass": true,
+      "detail": "status=paid_off payoff_episode_id=1"
+    },
+    {
+      "name": "摘要新埋伏笔同步进台账（planted，埋设集=第 1 集）",
+      "pass": true,
+      "detail": "status=planted planted_episode_id=1"
+    },
+    {
+      "name": "上下文含圣经世界观",
+      "pass": true,
+      "detail": "（改写/拆解时必须与以下设定与已发生剧情保持一致）\n\n\n世界观：修仙世界青云门，灵气复苏第三十年，门派以铃音辨敌友。\n人物弧光：{\"穗穗\":\"从山门杂役成长为掌"
+    },
+    {
+      "name": "上下文含已发生事实（摘要回写的 key_fact）",
+      "pass": true,
+      "detail": "facts in ctx"
+    },
+    {
+      "name": "上下文含未回收伏笔",
+      "pass": true,
+      "detail": "open foreshadowing in ctx"
+    },
+    {
+      "name": "上下文不含已回收伏笔",
+      "pass": true,
+      "detail": "paid-off excluded"
+    },
+    {
+      "name": "上下文含第 1 集摘要全文",
+      "pass": true,
+      "detail": "ep1 summary in ctx"
+    },
+    {
+      "name": "无圣经的剧 buildBibleContext 返回空块且不抛错",
+      "pass": true,
+      "detail": "threw=false ctx=\"\""
+    },
+    {
+      "name": "summarizer 失败落 source=manual 空摘要且不抛错",
+      "pass": true,
+      "detail": "threw=false source=manual summary=\"\""
+    }
+  ],
+  "summary": {
+    "total": 13,
+    "pass": 13,
+    "fail": 0
+  },
+  "finished_at": "2026-12-10T02:01:23.946Z"
+}

@@ -1,0 +1,100 @@
+{
+  "stage": 4,
+  "dryrun": true,
+  "external_api_called": false,
+  "db": "temporary sqlite (tmpdir)",
+  "price_book": "fake prices injected (dryrun video 2.5/task, image 1/task)",
+  "assertions": [
+    {
+      "name": "A1 preflight 拦下缺图镜（场景无图未钉版）",
+      "pass": true,
+      "detail": "[\"assets_ready=false\",\"prompt_complete=true\",\"bible_consistency=true\"]"
+    },
+    {
+      "name": "A2 tasks 路由拒绝建任务并返回结构化原因（422）",
+      "pass": true,
+      "detail": "status=422 reasons=[\"[assets_ready] 场景「山门」尚无图\",\"[assets_ready] 场景「山门」尚未钉版（无 storyboard_asset_pins）\",\"[assets_ready] 角色「穗穗」有图且已钉版 v1\"] tasks 0→0"
+    },
+    {
+      "name": "B1 批量队列两集跑完且 rollup 完成",
+      "pass": true,
+      "detail": "status=completed total=2 qc_passed=2 failed=0"
+    },
+    {
+      "name": "C1 失败任务照样入账（status=failed、已定价）",
+      "pass": true,
+      "detail": "row={\"id\":3,\"sysTaskId\":3,\"storyboardId\":1,\"episodeId\":1,\"dramaId\":1,\"provider\":\"dryrun\",\"model\":\"dryrun-video\",\"unitPrice\":2.5,\"quantity\":1,\"cost\":2.5,\"priced\":1,\"status\":\"failed\",\"createdAt\":\"2026-12-10T01:53:28.462Z\"}"
+    },
+    {
+      "name": "C2 价格未知时 cost=null 且 priced=false（不假装 0 元）",
+      "pass": true,
+      "detail": "cost=null priced=0"
+    },
+    {
+      "name": "C3 每过审镜成本算术正确（成功 2.5 + 失败 2.5 = 5，过审 1 镜 → 5/镜）",
+      "pass": true,
+      "detail": "total=5 passed=1 per_passed=5"
+    },
+    {
+      "name": "C4 无过审镜时每过审镜成本为 null 并注明（B 集镜已过审则验算术）",
+      "pass": true,
+      "detail": "passed=1 per_passed=2.5 note=null"
+    },
+    {
+      "name": "D1 拼接只纳入过审镜、驳回镜列入 skipped 且拼接完成",
+      "pass": true,
+      "detail": "skipped=[{\"storyboard_id\":4,\"storyboard_number\":2,\"qc_status\":\"rejected\",\"reason\":\"干跑人工驳回：构图不对\"}] merge_completed=true"
+    },
+    {
+      "name": "E1 pipeline 在检查点1暂停（资产定版）",
+      "pass": true,
+      "detail": "status=awaiting_asset_approval calls={\"rewrite\":1,\"extract\":1,\"assets\":1}"
+    },
+    {
+      "name": "E2 approve 后继续：自动重抽发生（镜2 共 2 抽）且最终过审",
+      "pass": true,
+      "detail": "status=awaiting_final_review attempts=2 qc=passed,passed"
+    },
+    {
+      "name": "E3 检查点2 approve 后 completed 且摘要已回写",
+      "pass": true,
+      "detail": "status=completed summary=干跑摘要：穗穗拾铃，师父提及旧事。"
+    },
+    {
+      "name": "E4 自动重抽受成本预算上限约束（超预算置 needs_attention）",
+      "pass": true,
+      "detail": "status=needs_attention error=集成本账本已达预算上限：已花 5 ≥ 预算 0.01；未过审镜：镜1（duration_in_range: 实际时长 999s，预期 8s，允许区间 [4, 16]）"
+    },
+    {
+      "name": "E5 自动重抽受单镜重试上限约束（1 次后停、needs_attention）",
+      "pass": true,
+      "detail": "status=needs_attention attempts=2（首抽1+重抽1）"
+    },
+    {
+      "name": "F1a 自动跑中被 pause 落库（paused + 人工接管标记）",
+      "pass": true,
+      "detail": "status=paused paused=true mode=manual_takeover"
+    },
+    {
+      "name": "F1b 人工接管用同一服务函数完成 storyboards 步且状态落库",
+      "pass": true,
+      "detail": "storyboards=2 calls.storyboards=1"
+    },
+    {
+      "name": "F1c resume 后手动完成的步被跳过未重跑且全程完成",
+      "pass": true,
+      "detail": "status=completed calls.storyboards=1（手动 1 次，resume 未重跑）"
+    },
+    {
+      "name": "F2 手点进行中的集交自动：从第三步开始、前两步不重跑",
+      "pass": true,
+      "detail": "calls={\"rewrite\":1,\"extract\":1,\"assets\":1} skips=rewrite,extract"
+    }
+  ],
+  "summary": {
+    "total": 17,
+    "pass": 17,
+    "fail": 0
+  },
+  "finished_at": "2026-12-10T01:53:31.702Z"
+}

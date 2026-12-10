@@ -1,0 +1,171 @@
+/**
+ * 阶段 4 · 生成前校验（preflight）—— 在创建生成任务之前以确定性规则拦下必坏的镜：
+ *  1. assets_ready  资产齐备：分镜引用的每个资产（场景/角色/造型）有图且已钉版
+ *     （storyboard_asset_pins 有该资产的 pin；图 = 业务表 image_url 或资产版本表当前版本）。
+ *  2. prompt_complete 提示词完整：分镜 video_prompt（图片任务为 image_prompt）非空，
+ *     且每个引用资产的 final_prompt 非空。
+ *  3. bible_consistency 圣经一致：本剧系列圣经存在；分镜角色都在本剧资产表内；
+ *     有台词的角色（description 台词说话人命中本剧角色）已定嗓（character_voices 有绑定）。
+ * 返回逐项结构化结果；任务创建路径据此拒绝建任务并回传原因（见 routes/tasks.ts）。
+ */
+import { eq } from 'drizzle-orm'
+import { db, schema } from '../db/index.js'
+import { DEFAULT_SLOT, getCurrentVersion } from './asset-versions.js'
+import { getCharacterVoice } from './character-voices.js'
+import { getSeriesBibleRow } from './series-bible.js'
+import { extractDialogueFromDescription } from './subtitle.js'
+
+export interface PreflightCheck {
+  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency'
+  label: string
+  passed: boolean
+  details: string[]
+}
+
+export interface StoryboardPreflight {
+  storyboard_id: number
+  passed: boolean
+  checks: PreflightCheck[]
+}
+
+export interface EpisodePreflight {
+  episode_id: number
+  drama_id: number
+  passed: boolean
+  storyboards: StoryboardPreflight[]
+}
+
+interface RefAsset {
+  ownerType: 'character' | 'styling' | 'scene'
+  ownerId: number
+  label: string
+  imageUrl: string | null
+  finalPrompt: string | null
+}
+
+async function collectRefAssets(sb: typeof schema.storyboards.$inferSelect): Promise<RefAsset[]> {
+  const refs: RefAsset[] = []
+  if (sb.sceneId) {
+    const [scene] = await db.select().from(schema.scenes).where(eq(schema.scenes.id, sb.sceneId))
+    if (scene) refs.push({ ownerType: 'scene', ownerId: scene.id, label: `场景「${scene.location}」`, imageUrl: scene.imageUrl, finalPrompt: scene.finalPrompt })
+  }
+  const links = await db.select().from(schema.storyboardCharacters)
+    .where(eq(schema.storyboardCharacters.storyboardId, sb.id))
+  for (const link of links) {
+    if (link.stylingId) {
+      const [styling] = await db.select().from(schema.characterStylings).where(eq(schema.characterStylings.id, link.stylingId))
+      if (styling) {
+        refs.push({ ownerType: 'styling', ownerId: styling.id, label: `造型「${styling.name}」`, imageUrl: styling.imageUrl, finalPrompt: styling.finalPrompt })
+        continue
+      }
+    }
+    const [ch] = await db.select().from(schema.characters).where(eq(schema.characters.id, link.characterId))
+    if (ch) refs.push({ ownerType: 'character', ownerId: ch.id, label: `角色「${ch.name}」`, imageUrl: ch.imageUrl, finalPrompt: ch.finalPrompt })
+  }
+  return refs
+}
+
+export async function preflightStoryboard(storyboardId: number, kind: 'image' | 'video' = 'video'): Promise<StoryboardPreflight> {
+  const [sb] = await db.select().from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId))
+  if (!sb) throw new Error('分镜不存在')
+  const [episode] = await db.select().from(schema.episodes).where(eq(schema.episodes.id, sb.episodeId))
+  if (!episode) throw new Error('分镜所属集不存在')
+  const refs = await collectRefAssets(sb)
+  const pins = await db.select().from(schema.storyboardAssetPins)
+    .where(eq(schema.storyboardAssetPins.storyboardId, sb.id))
+
+  // 1. 资产齐备：有图 + 已钉版
+  const assetDetails: string[] = []
+  let assetsOk = true
+  for (const ref of refs) {
+    const current = await getCurrentVersion(ref.ownerType, ref.ownerId, DEFAULT_SLOT[ref.ownerType])
+    const hasImage = Boolean(ref.imageUrl) || Boolean(current?.localPath)
+    const pinned = pins.some(p => p.ownerType === ref.ownerType && p.ownerId === ref.ownerId)
+    if (!hasImage) { assetsOk = false; assetDetails.push(`${ref.label}尚无图`) }
+    if (!pinned) { assetsOk = false; assetDetails.push(`${ref.label}尚未钉版（无 storyboard_asset_pins）`) }
+    if (hasImage && pinned) assetDetails.push(`${ref.label}有图且已钉版 v${current?.version ?? '?'}`)
+  }
+  if (!refs.length) assetDetails.push('本镜未引用任何资产（无场景/角色引用，跳过资产校验）')
+
+  // 2. 提示词完整
+  const promptDetails: string[] = []
+  let promptOk = true
+  const mainPrompt = kind === 'video' ? sb.videoPrompt : (sb.imagePrompt || sb.videoPrompt)
+  if (!String(mainPrompt || '').trim()) {
+    promptOk = false
+    promptDetails.push(kind === 'video' ? '分镜 video_prompt 为空' : '分镜 image_prompt/video_prompt 为空')
+  } else {
+    promptDetails.push('分镜主提示词非空')
+  }
+  for (const ref of refs) {
+    if (!String(ref.finalPrompt || '').trim()) {
+      promptOk = false
+      promptDetails.push(`${ref.label} final_prompt 为空`)
+    }
+  }
+
+  // 3. 圣经一致
+  const bibleDetails: string[] = []
+  let bibleOk = true
+  const bible = await getSeriesBibleRow(episode.dramaId)
+  if (!bible) { bibleOk = false; bibleDetails.push('本剧尚无系列圣经（series_bibles）') }
+  else bibleDetails.push('系列圣经存在')
+  const links = await db.select().from(schema.storyboardCharacters)
+    .where(eq(schema.storyboardCharacters.storyboardId, sb.id))
+  const dramaCharacters = (await db.select().from(schema.characters)
+    .where(eq(schema.characters.dramaId, episode.dramaId))).filter(ch => !ch.deletedAt)
+  const byId = new Map(dramaCharacters.map(ch => [ch.id, ch]))
+  const byName = new Map(dramaCharacters.map(ch => [ch.name, ch]))
+  for (const link of links) {
+    if (!byId.has(link.characterId)) {
+      bibleOk = false
+      bibleDetails.push(`分镜角色 #${link.characterId} 不在本剧资产表内`)
+    }
+  }
+  const speakers = new Set(
+    extractDialogueFromDescription(sb.description).map(seg => seg.speaker).filter((s): s is string => Boolean(s)),
+  )
+  for (const speaker of speakers) {
+    const character = byName.get(speaker)
+    if (!character) continue // 台词说话人未命中本剧角色（旁白/路人）不拦
+    const voice = await getCharacterVoice(character.id)
+    if (!voice) {
+      bibleOk = false
+      bibleDetails.push(`有台词的角色「${speaker}」尚未定嗓（character_voices 无绑定）`)
+    }
+  }
+  if (bibleOk) bibleDetails.push('分镜角色均在本剧资产表内，有台词角色均已定嗓')
+
+  const checks: PreflightCheck[] = [
+    { key: 'assets_ready', label: '资产齐备（有图且已钉版）', passed: assetsOk, details: assetDetails },
+    { key: 'prompt_complete', label: '提示词完整（final_prompt / video_prompt 非空）', passed: promptOk, details: promptDetails },
+    { key: 'bible_consistency', label: '圣经一致（圣经存在、角色在表内、有台词角色已定嗓）', passed: bibleOk, details: bibleDetails },
+  ]
+  return { storyboard_id: sb.id, passed: checks.every(ch => ch.passed), checks }
+}
+
+export async function preflightEpisode(episodeId: number, kind: 'image' | 'video' = 'video'): Promise<EpisodePreflight> {
+  const [episode] = await db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId))
+  if (!episode) throw new Error('集不存在')
+  const sbs = (await db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId))
+    .orderBy(schema.storyboards.storyboardNumber)).filter(sb => !sb.deletedAt)
+  const results: StoryboardPreflight[] = []
+  for (const sb of sbs) results.push(await preflightStoryboard(sb.id, kind))
+  return {
+    episode_id: episodeId,
+    drama_id: episode.dramaId,
+    passed: results.every(r => r.passed),
+    storyboards: results,
+  }
+}
+
+/** 把未过校验的分镜压成一句结构化原因（任务创建拒绝时回传） */
+export function summarizePreflightFailures(result: StoryboardPreflight): string[] {
+  const reasons: string[] = []
+  for (const check of result.checks) {
+    if (check.passed) continue
+    for (const d of check.details) reasons.push(`[${check.key}] ${d}`)
+  }
+  return reasons
+}

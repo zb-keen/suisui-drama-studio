@@ -1,0 +1,70 @@
+{
+  "stage": 3,
+  "dryrun": true,
+  "external_api_called": false,
+  "db": "temporary sqlite (tmpdir)",
+  "tts_provider": "dryrun (silent placeholder wav, no real voice)",
+  "assertions": [
+    {
+      "name": "定嗓写入：绑定/参数/锁定齐全",
+      "pass": true,
+      "detail": "provider=dryrun voice_id=sui-female-01 locked=true params={\"speed\":1,\"pitch\":2,\"emotion\":\"calm\"}"
+    },
+    {
+      "name": "锁定后改绑 voice 被拦下且绑定未变",
+      "pass": true,
+      "detail": "blocked=true voice_id=sui-female-01"
+    },
+    {
+      "name": "ai_service_configs 支持 tts 类别（dryrun 为官方 provider）",
+      "pass": true,
+      "detail": "isOfficialProvider(tts, dryrun)=true"
+    },
+    {
+      "name": "批量合成：2 镜 4 句全部合成成功",
+      "pass": true,
+      "detail": "storyboards=2 lines=4 synthesized=4 reused=0 failed=0"
+    },
+    {
+      "name": "每句有音频资产、挂对分镜且占位文件落盘",
+      "pass": true,
+      "detail": "assets ok"
+    },
+    {
+      "name": "每句时长为正数",
+      "pass": true,
+      "detail": "durations=3.111,3.21,2,2.222"
+    },
+    {
+      "name": "台词行引用定嗓绑定（穗穗/师父 voice_id）",
+      "pass": true,
+      "detail": "voices=穗穗:sui-female-01 / 师父:shifu-male-01 / 穗穗:sui-female-01 / null:narrator-default"
+    },
+    {
+      "name": "重复合成幂等：不新增资产、全部复用",
+      "pass": true,
+      "detail": "run2 synthesized=0 reused=4 assets 4→4"
+    },
+    {
+      "name": "字幕对齐：条数＝台词句数",
+      "pass": true,
+      "detail": "cues=4 lines=4"
+    },
+    {
+      "name": "字幕对齐：时间轴单调不重叠且每条时长为正",
+      "pass": true,
+      "detail": "[0,3.111] [3.111,6.321] [6.321,8.321] [8.321,10.543]"
+    },
+    {
+      "name": "显式解锁后改绑成功且 updated_at 刷新",
+      "pass": true,
+      "detail": "unlocked=false new_voice=sui-female-02 updated_at=2026-12-10T02:01:25.967Z"
+    }
+  ],
+  "summary": {
+    "total": 11,
+    "pass": 11,
+    "fail": 0
+  },
+  "finished_at": "2026-12-10T02:01:25.967Z"
+}
