@@ -61,10 +61,12 @@
 
 | 样本 | 出处与形态 | 归档 |
 |---|---|---|
-| 样本一 | 红果 AI 短剧（寓阁AI），真人写实风，抗战题材护学童短剧；平台标注「新学员一天作品」 | `files/benchmark/hongguo-ai-drama-benchmark-20261210.mp4`，代表帧 6 张存 `files/benchmark/frames/` |
-| 样本二 | 抖音 AI 漫剧（墨迹动漫《修真历练》第 1 集），动画风，修仙系统流，片内标注「内容由 AI 生成」 | `files/benchmark/douyin-ai-manju-benchmark-20261210.mp4`，代表帧 6 张存 `files/benchmark/frames2/` |
+| 样本一 | 红果 AI 短剧（寓阁AI），真人写实风，抗战题材护学童短剧；平台标注「新学员一天作品」 | `evidence/benchmark/hongguo-ai-drama-benchmark-20261210.mp4`，代表帧 6 张存 `evidence/benchmark/frames/` |
+| 样本二 | 抖音 AI 漫剧（墨迹动漫《修真历练》第 1 集），动画风，修仙系统流，片内标注「内容由 AI 生成」 | `evidence/benchmark/douyin-ai-manju-benchmark-20261210.mp4`，代表帧 6 张存 `evidence/benchmark/frames2/` |
 
-归档位于目标目录 `files/benchmark/`（大文件不随仓分发，路径在此登记，逐帧分析见复盘附记一／二）。
+样本归档位于本仓 `evidence/benchmark/`（逐帧分析见复盘附记一／二）。
+
+试点第一段产物（定妆图、五镜原片、成片、长图）归档于本仓 `evidence/pilot-episode1/`。
 
 **形态说明**：两个样本同为「分镜图先行锁定＋图生视频」的工作流产物——静态阶段锁死人物、场景、
 状态与构图，视频只负责让画面动起来。动画风（样本二）的脸是符号化造型，天然比真人写实更耐漂移；

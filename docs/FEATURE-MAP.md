@@ -64,7 +64,7 @@
 | 角色声音档案（定嗓） | GET/PUT/DELETE /characters/:id/voice、POST …/voice/unlock（另有 routes/characters.ts 的 POST/DELETE /:id/voice 参考音频声路，与定嗓独立） | provider/voice_id/params/locked | character_voices 一行/角色；锁定后改绑被拦 | ✅🧪 | routes/voices.ts、services/character-voices.ts | TTS 合成、preflight |
 | TTS 适配器 | 服务层接口 TTSProviderAdapter（无 HTTP 入口） | text/voiceId/params | {audioPath, durationSec}；dryrun 占位适配器产静音 WAV | ✅🧪（真实厂商 🔌 待注册） | services/adapters/{types,registry,dryrun-tts}.ts、services/ai.ts（tts 类别） | episode-tts |
 | 按集逐句合成 | POST /episodes/:id/tts/synthesize、GET /episodes/:id/lines | 集 | storyboard_lines 逐句行 + assets 音频资产；幂等重跑不新增资产 | ✅🧪 | routes/voices.ts、services/episode-tts.ts | 字幕对齐、质检 dialogue 检查、pipeline tts 步 |
-| 按句对齐字幕 | GET /episodes/:id/subtitles/aligned | 集 | cues + SRT（逐句时长累加时间轴） | ✅🧪 | routes/voices.ts、services/subtitle.ts（buildAlignedSubtitleCues） | 前端、拼接烧字幕（优先路径） |
+| 按句对齐字幕 | GET /episodes/:id/subtitles/aligned | 集 | cues + SRT（每句落在所属分镜时间窗内：分镜起始偏移＋镜内逐句累加；说话人经 @提及回退＋角色名册前缀消歧后按名取声音档案） | ✅🧪 | routes/voices.ts、services/subtitle.ts（buildAlignedSubtitleCues） | 前端、拼接烧字幕（优先路径） |
 
 ## 6. 阶段 4 · 质检与批量编排层 + 双驱动
 
@@ -72,7 +72,7 @@
 |---|---|---|---|---|---|---|
 | 生成前校验 | GET /episodes/:id/preflight?kind=image\|video | 集 | 逐镜逐项（assets_ready/prompt_complete/bible_consistency）结果 | ✅🧪 | routes/stage4.ts、services/preflight.ts | Agent/前端预检、tasks 门、pipeline |
 | 任务创建 preflight 门 | POST /tasks（storyboard_id 时，既有校验之后、建任务之前） | 生成参数 | 不过 → 422 + data.preflight/data.reasons；过 → 正常建任务 | ✅🧪 | routes/tasks.ts | 全部生成入口 |
-| 自动质检 | 视频任务成功回写钩子（无独立入口） | 分镜 | qc_status passed/rejected + qc_reason（文件/时长/分辨率/逐句音频四项确定性检查） | ✅🧪 | services/storyboard-qc.ts、services/generation.ts | 拼接门、批量、pipeline qc 步 |
+| 自动质检 | 视频任务成功回写钩子（无独立入口） | 分镜 | qc_status passed/rejected/pending + qc_reason（文件/时长/分辨率/逐句音频四项确定性检查；台词判据在 TTS 未行时记 deferred、整镜落 pending，待 TTS 后复检定判） | ✅🧪 | services/storyboard-qc.ts、services/generation.ts | 拼接门、批量、pipeline qc 步 |
 | 人工质检 | PUT /storyboards/:id/qc | status/reason | qc_* 落库（qc_source=manual） | ✅🧪 | routes/stage4.ts | 两审美检查点、前端干预 |
 | 质检汇总 | GET /episodes/:id/qc | 集 | passed/rejected/pending 计数 + 逐镜状态 | ✅🧪 | routes/stage4.ts | 前端、Agent |
 | 拼接质检门 | POST /episodes/:id/merge（行为变更） | 集 | 只拼 passed 镜；skipped[] 显名（镜号/qc 状态/原因） | ✅🧪 | services/ffmpeg-merge.ts | 成片 |
