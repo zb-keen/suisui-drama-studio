@@ -27,7 +27,7 @@ export const sqliteSchemaStatements = [
 
   `CREATE TABLE IF NOT EXISTS episodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    drama_id INTEGER NOT NULL,
+    drama_id INTEGER NOT NULL REFERENCES dramas(id) ON DELETE CASCADE,
     episode_number INTEGER NOT NULL,
     title TEXT NOT NULL,
     content TEXT,
@@ -47,7 +47,7 @@ export const sqliteSchemaStatements = [
 
   `CREATE TABLE IF NOT EXISTS characters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    drama_id INTEGER NOT NULL,
+    drama_id INTEGER NOT NULL REFERENCES dramas(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     role TEXT,
     description TEXT,
@@ -86,7 +86,7 @@ export const sqliteSchemaStatements = [
 
   `CREATE TABLE IF NOT EXISTS scenes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    drama_id INTEGER NOT NULL,
+    drama_id INTEGER NOT NULL REFERENCES dramas(id) ON DELETE CASCADE,
     episode_id INTEGER,
     location TEXT NOT NULL,
     time TEXT NOT NULL,
@@ -104,7 +104,7 @@ export const sqliteSchemaStatements = [
 
   `CREATE TABLE IF NOT EXISTS storyboards (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    episode_id INTEGER NOT NULL,
+    episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
     scene_id INTEGER,
     storyboard_number INTEGER NOT NULL,
     title TEXT,
@@ -162,16 +162,16 @@ export const sqliteSchemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_episode_props_prop_id ON episode_props (prop_id)`,
 
   `CREATE TABLE IF NOT EXISTS storyboard_characters (
-    storyboard_id INTEGER NOT NULL,
-    character_id INTEGER NOT NULL,
+    storyboard_id INTEGER NOT NULL REFERENCES storyboards(id) ON DELETE CASCADE,
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     styling_id INTEGER,
     PRIMARY KEY (storyboard_id, character_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_storyboard_characters_character_id ON storyboard_characters (character_id)`,
 
   `CREATE TABLE IF NOT EXISTS storyboard_props (
-    storyboard_id INTEGER NOT NULL,
-    prop_id INTEGER NOT NULL,
+    storyboard_id INTEGER NOT NULL REFERENCES storyboards(id) ON DELETE CASCADE,
+    prop_id INTEGER NOT NULL REFERENCES props(id) ON DELETE CASCADE,
     PRIMARY KEY (storyboard_id, prop_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_storyboard_props_prop_id ON storyboard_props (prop_id)`,
@@ -268,7 +268,7 @@ export const sqliteSchemaStatements = [
 
   `CREATE TABLE IF NOT EXISTS props (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    drama_id INTEGER NOT NULL,
+    drama_id INTEGER NOT NULL REFERENCES dramas(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     type TEXT,
     description TEXT,
@@ -350,8 +350,8 @@ export const sqliteSchemaStatements = [
   // 阶段 1 · 资产锁定层：分镜资产钉版（生成按 pins 解析参考图，不取最新版）
   `CREATE TABLE IF NOT EXISTS storyboard_asset_pins (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    storyboard_id INTEGER NOT NULL,
-    asset_version_id INTEGER NOT NULL,
+    storyboard_id INTEGER NOT NULL REFERENCES storyboards(id) ON DELETE CASCADE,
+    asset_version_id INTEGER NOT NULL REFERENCES asset_versions(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     owner_type TEXT NOT NULL,
     owner_id INTEGER NOT NULL,
@@ -417,8 +417,8 @@ export const sqliteSchemaStatements = [
   // 阶段 3 · 配音体系层：分镜逐句台词（逐句音频资产挂接 + 幂等键）
   `CREATE TABLE IF NOT EXISTS storyboard_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    storyboard_id INTEGER NOT NULL,
-    episode_id INTEGER NOT NULL,
+    storyboard_id INTEGER NOT NULL REFERENCES storyboards(id) ON DELETE CASCADE,
+    episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
     line_index INTEGER NOT NULL,
     speaker TEXT,
     character_id INTEGER,
@@ -453,7 +453,7 @@ export const sqliteSchemaStatements = [
   // 阶段 4 · 成本账本：sys_task 成功与失败都记账，价格未知 cost=NULL/priced=0
   `CREATE TABLE IF NOT EXISTS cost_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sys_task_id INTEGER NOT NULL,
+    sys_task_id INTEGER NOT NULL REFERENCES sys_task(id) ON DELETE CASCADE,
     storyboard_id INTEGER,
     episode_id INTEGER,
     drama_id INTEGER,
