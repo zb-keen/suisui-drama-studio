@@ -229,6 +229,24 @@ export function needsNormalizedFilterGraph(probes: ClipStreamProbe[], burnSubtit
 }
 
 /** 根据剧目画幅与单集分辨率档位推导目标画布尺寸（保证偶数像素） */
+/**
+ * 第 7 单：真竖屏生产硬守卫——禁止把横屏镜头嵌黑边塞进竖屏成片（亦禁止竖屏错塞横屏剧）。
+ */
+export function assertNoLetterboxMismatch(aspectRatio: string | null | undefined, probes: ClipStreamProbe[]): void {
+  const ar = String(aspectRatio || '').trim()
+  const expectsPortrait = ar === '9:16' || ar === '3:4' || ar === '2:3'
+  const expectsLandscape = ar === '16:9' || ar === '4:3' || ar === '21:9'
+  for (let i = 0; i < probes.length; i++) {
+    const p = probes[i]
+    if (expectsPortrait && p.width > p.height) {
+      throw new Error(`禁止横版嵌黑边凑竖屏：剧目画幅为 ${ar}，但第 ${i + 1} 镜实测为横屏 ${p.width}x${p.height}，请按原生竖屏重生成`)
+    }
+    if (expectsLandscape && p.height > p.width) {
+      throw new Error(`画幅方向冲突：剧目画幅为 ${ar}，但第 ${i + 1} 镜实测为竖屏 ${p.width}x${p.height}，请按原生横屏重生成`)
+    }
+  }
+}
+
 export function resolveTargetCanvas(aspectRatio?: string | null, resolution?: string | null, firstProbe?: ClipStreamProbe): { width: number; height: number } {
   const isPortrait = aspectRatio === '9:16' || (!aspectRatio && firstProbe && firstProbe.height > firstProbe.width)
   const tier = String(resolution || '720p').toLowerCase()
@@ -373,6 +391,7 @@ async function doMerge(
     const probes = await Promise.all(
       clips.map(c => probeClipStream(toAbsPath(c.url), c.sb.duration || 5)),
     )
+    assertNoLetterboxMismatch(meta.aspectRatio, probes)
     const ttsTracks = (await collectEpisodeTtsTracks(
       episodeId,
       clips.map((c, i) => ({ storyboardId: c.sb.id, durationSec: probes[i].durationSec })),
@@ -419,8 +438,8 @@ async function doMerge(
       probes.forEach((p, idx) => {
         const gradeSuffix = colorBaseline ? `,${colorBaseline}` : ''
         filterParts.push(
-          `[${idx}:v]scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=decrease,` +
-          `pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p${gradeSuffix}[v${idx}]`,
+          `[${idx}:v]scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=increase,` +
+          `crop=${canvas.width}:${canvas.height},setsar=1,fps=30,format=yuv420p${gradeSuffix}[v${idx}]`,
         )
         if (ttsTracks.length === 0) {
           if (p.hasAudio) {

@@ -108,6 +108,29 @@ export async function runAutoStoryboardQc(storyboardId: number, probe: ClipProbe
       key: 'resolution_ok', passed: longEdge >= minEdge,
       detail: `实际 ${probeResult.width}x${probeResult.height}（长边 ${longEdge}），${tier} 档下限 ${minEdge}`,
     })
+    // 第 7 单：真竖屏/画幅方向强一致校验，禁止横版充竖屏
+    const [dramaRow] = episode?.dramaId
+      ? await db.select({ aspectRatio: schema.dramas.aspectRatio }).from(schema.dramas).where(eq(schema.dramas.id, episode.dramaId))
+      : [null]
+    const ar = String(dramaRow?.aspectRatio || '').trim()
+    const expectsPortrait = ar === '9:16' || ar === '3:4' || ar === '2:3'
+    const expectsLandscape = ar === '16:9' || ar === '4:3' || ar === '21:9'
+    if (expectsPortrait && probeResult.width > probeResult.height) {
+      checks.push({
+        key: 'aspect_ratio_match', passed: false,
+        detail: `剧目画幅为竖屏 ${ar}，实测视频为横屏 ${probeResult.width}x${probeResult.height}，禁止横版嵌黑边凑竖屏`,
+      })
+    } else if (expectsLandscape && probeResult.height > probeResult.width) {
+      checks.push({
+        key: 'aspect_ratio_match', passed: false,
+        detail: `剧目画幅为横屏 ${ar}，实测视频为竖屏 ${probeResult.width}x${probeResult.height}，方向不符`,
+      })
+    } else if (ar) {
+      checks.push({
+        key: 'aspect_ratio_match', passed: true,
+        detail: `画幅方向匹配剧目设定 ${ar}（实测 ${probeResult.width}x${probeResult.height}）`,
+      })
+    }
   } else {
     checks.push({ key: 'duration_in_range', passed: false, detail: '无视频文件，时长不可测' })
     checks.push({ key: 'resolution_ok', passed: false, detail: '无视频文件，分辨率不可测' })

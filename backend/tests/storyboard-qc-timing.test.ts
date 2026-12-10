@@ -23,7 +23,7 @@ const { db, schema} = await import('../src/db/index.ts')
 const { runAutoStoryboardQc} = await import('../src/services/storyboard-qc.ts')
 const { now} = await import('../src/utils/response.ts')
 
-const fakeProbe = async () => ({ durationSec: 8, width: 1280, height: 720})
+const fakeProbe = async () => ({ durationSec: 8, width: 720, height: 1280})
 
 async function seedShotWithDialogue() {
 const ts = now()
