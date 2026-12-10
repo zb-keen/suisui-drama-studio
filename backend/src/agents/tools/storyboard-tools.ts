@@ -13,6 +13,33 @@ import { getDramaId, getEpisodeId } from '../context.js'
 import { resolveVoiceMentions } from '../../services/character-voice-references.js'
 import { captureStoryboardsSnapshot } from '../../services/snapshots.js'
 import { getStylingsByCharacterIds } from '../../services/character-stylings.js'
+import { extractDialogueFromDescription } from '../../services/subtitle.js'
+
+
+/** 第 0 单 · 单镜粒度硬校验：一个分镜只承载一个镜头，禁止在单镜内打包【镜头2】等多子镜头切镜 */
+export function assertSingleShotDescription(description: string | null | undefined, shotNumber?: number): void {
+  const text = String(description || '')
+  if (/【\s*镜头\s*[2-9]\d*\s*】/.test(text)) {
+    const label = shotNumber != null ? `分镜 #${shotNumber}` : '分镜'
+    throw new Error(`${label} 包含多个子镜头标记（如【镜头2】）：一个分镜只许承载一个独立镜头，请拆分为独立分镜`)
+  }
+}
+
+/**
+ * 第 0 单 · 单镜时长由台词决定：
+ * - 有台词/旁白：下限 = ceil(总台词字数 / 4.5 + 1.5)，避免台词塞不下；
+ * - 无台词空镜/反应镜：缺省默认 3 秒（不再使用旧版 10 秒段落默认值）。
+ */
+export function deriveSingleShotDuration(description: string | null | undefined, requestedDuration?: number | null): number {
+  const segments = extractDialogueFromDescription(description)
+  const dialogueChars = segments.reduce((sum, s) => sum + s.text.replace(/[\s，。！？；：、“”‘’「」『』（）()—….,!?;:'"-]/g, '').length, 0)
+  const dialogueFloor = dialogueChars > 0 ? Math.max(2, Math.ceil(dialogueChars / 4.5 + 1.5)) : 0
+  const req = typeof requestedDuration === 'number' && Number.isFinite(requestedDuration) && requestedDuration > 0
+    ? Math.round(requestedDuration)
+    : 0
+  if (dialogueFloor > 0) return Math.max(req, dialogueFloor)
+  return req > 0 ? req : 3
+}
 
 async function validateVideoPromptVoices(prompt: string | undefined, dramaId: number, characterIds: number[] = []) {
   if (!prompt?.includes('#')) return
@@ -331,6 +358,7 @@ const saveStoryboards = createTool({
     })
     // Check all voice references before replace_existing can remove the previous storyboards.
     for (const sb of storyboards) {
+      assertSingleShotDescription(sb.description, sb.shot_number)
       await validateVideoPromptVoices(sb.video_prompt, dramaId, sb.character_ids)
     }
     if (replace_existing === true) {
@@ -365,7 +393,7 @@ const saveStoryboards = createTool({
           atmosphere: sb.atmosphere, imagePrompt: sb.image_prompt,
           videoPrompt: sb.video_prompt, bgmPrompt: sb.bgm_prompt,
           soundEffect: sb.sound_effect,
-          sceneId: sb.scene_id, duration: sb.duration || 10,
+          sceneId: sb.scene_id, duration: deriveSingleShotDuration(sb.description, sb.duration),
           updatedAt: ts,
         }).where(eq(schema.storyboards.id, existingId))
         await syncStoryboardCharacters(existingId, sb.character_ids || [], sb.character_stylings)
@@ -381,7 +409,7 @@ const saveStoryboards = createTool({
           atmosphere: sb.atmosphere, imagePrompt: sb.image_prompt,
           videoPrompt: sb.video_prompt, bgmPrompt: sb.bgm_prompt,
           soundEffect: sb.sound_effect,
-          sceneId: sb.scene_id, duration: sb.duration || 10,
+          sceneId: sb.scene_id, duration: deriveSingleShotDuration(sb.description, sb.duration),
           createdAt: ts, updatedAt: ts,
         })
         const newId = getInsertId(res)
