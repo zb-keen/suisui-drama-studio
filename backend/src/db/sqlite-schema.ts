@@ -370,6 +370,7 @@ export const sqliteSchemaStatements = [
     character_arcs TEXT,
     relationships TEXT,
     facts TEXT,
+    decision_log TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
@@ -514,6 +515,26 @@ export const sqliteSchemaStatements = [
     updated_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_pipeline_runs_episode ON pipeline_runs (episode_id, id DESC)`,
+
+  // 阶段 5 · 人工审美门：五道门一等状态（awaiting 停车待决断，决断落库可查可恢复）
+  `CREATE TABLE IF NOT EXISTS aesthetic_gates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    drama_id INTEGER NOT NULL,
+    episode_id INTEGER,
+    run_id INTEGER,
+    gate_type TEXT NOT NULL,
+    round INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'awaiting',
+    packet TEXT,
+    decision_by TEXT,
+    decision_notes TEXT,
+    selections TEXT,
+    decided_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_aesthetic_gates_scope ON aesthetic_gates (drama_id, gate_type, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_aesthetic_gates_status ON aesthetic_gates (status, id DESC)`,
 ]
 
 /**
@@ -618,6 +639,9 @@ export function initSqliteSchema(sqlite: Database.Database) {
   if (!sbColumns.has('qc_reason')) sqlite.exec('ALTER TABLE storyboards ADD COLUMN qc_reason TEXT')
   if (!sbColumns.has('qc_source')) sqlite.exec('ALTER TABLE storyboards ADD COLUMN qc_source TEXT')
   if (!sbColumns.has('qc_at')) sqlite.exec('ALTER TABLE storyboards ADD COLUMN qc_at TEXT')
+  // 阶段 5：全剧圣经决断日志列，旧库补列不改已有数据
+  const bibleColumns = new Set((sqlite.prepare('PRAGMA table_info(series_bibles)').all() as { name: string }[]).map(c => c.name))
+  if (bibleColumns.size && !bibleColumns.has('decision_log')) sqlite.exec('ALTER TABLE series_bibles ADD COLUMN decision_log TEXT')
   // 阶段 4（双驱动补正）：pipeline_runs 驾驶模式与暂停控制列，旧库补列
   const prColumns = new Set((sqlite.prepare('PRAGMA table_info(pipeline_runs)').all() as { name: string }[]).map(c => c.name))
   if (prColumns.size && !prColumns.has('mode')) sqlite.exec("ALTER TABLE pipeline_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'")

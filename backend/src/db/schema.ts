@@ -372,6 +372,7 @@ export const seriesBibles = sqliteTable('series_bibles', {
   characterArcs: text('character_arcs'), // JSON 对象
   relationships: text('relationships'), // JSON 对象
   facts: text('facts'), // JSON 字符串数组（已发生事实，只追加）
+  decisionLog: text('decision_log'), // JSON 数组（审美门决断日志，只追加；阶段 5）
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
@@ -535,6 +536,34 @@ export const pipelineRuns = sqliteTable('pipeline_runs', {
   options: text('options'), // JSON：{maxStoryboardRetries, episodeBudget}
   log: text('log'), // JSON 数组
   error: text('error'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * 人工审美门（阶段 5 · 审美门体系）：五道门一等状态落库——自动与半自动两种模式
+ * 跑到门前都必须停车等人决断，不许自动放行。gate_type 为固定枚举：
+ *   G0_outline（选题大纲门，剧级）/ G1_visual_lock（视觉定版门，集级 run 触发）/
+ *   G2_voice_lock（定嗓门，剧级）/ G3_first_storyboards（分镜首验门，集级）/
+ *   G4_final_review（成片终审门，集级）。
+ * status：awaiting（待决断）→ approved / approved_with_notes / rejected（终态决断）。
+ * packet 为待决断包 JSON（{summary, materials[], warnings[]}）；selections 为决断附带
+ * 的选择 JSON（G2 逐角色所选 voice 等）。驳回后重做再呈报开新一轮（round+1），旧门保留不删。
+ * 每次决断同时回写 series_bibles.decision_log（全剧圣经决断日志）。
+ */
+export const aestheticGates = sqliteTable('aesthetic_gates', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  dramaId: integer('drama_id').notNull(),
+  episodeId: integer('episode_id'), // G0/G2 为剧级门时可空；G2 记触发集
+  runId: integer('run_id'), // 触发该门的 pipeline run（手动开门时可空）
+  gateType: text('gate_type').notNull(), // G0_outline | G1_visual_lock | G2_voice_lock | G3_first_storyboards | G4_final_review
+  round: integer('round').notNull().default(1),
+  status: text('status').notNull().default('awaiting'), // awaiting | approved | approved_with_notes | rejected
+  packet: text('packet'), // JSON：待决断包
+  decisionBy: text('decision_by'),
+  decisionNotes: text('decision_notes'),
+  selections: text('selections'), // JSON
+  decidedAt: text('decided_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })

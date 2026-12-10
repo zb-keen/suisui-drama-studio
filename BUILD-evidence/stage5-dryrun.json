@@ -1,0 +1,116 @@
+{
+  "stage": 5,
+  "dryrun": true,
+  "external_api_called": false,
+  "db": "temporary sqlite (tmpdir)",
+  "gates": [
+    "G0_outline",
+    "G1_visual_lock",
+    "G2_voice_lock",
+    "G3_first_storyboards",
+    "G4_final_review"
+  ],
+  "assertions": [
+    {
+      "name": "G0-1 新剧 pipeline 启动即停在选题大纲门（rewrite 未执行）",
+      "pass": true,
+      "detail": "status=awaiting_human stage=rewrite rewrite=0 gate=#1"
+    },
+    {
+      "name": "G0-2 待决断包含题材＋故事大纲＋主角设定方向",
+      "pass": true,
+      "detail": "materials=2"
+    },
+    {
+      "name": "G0-3 开门幂等：同 scope 待决断门不重复建",
+      "pass": true,
+      "detail": "again=#1 round=1"
+    },
+    {
+      "name": "G0-4 未决断 resume 被拒（不许自动放行）",
+      "pass": true,
+      "detail": "error=G0 选题大纲门 待决断（待决断包 #1）：请先决断，或以 approve=true 放行"
+    },
+    {
+      "name": "G0-5 REST 决断（带意见通过）落库＋圣经决断日志回写",
+      "pass": true,
+      "detail": "http=200 log=[\"G0_outline:approved_with_notes\"]"
+    },
+    {
+      "name": "G1-1 决断后 resume 续跑至视觉定版门停车（定妆/场景图成套）",
+      "pass": true,
+      "detail": "status=awaiting_asset_approval images=3 calls={\"rewrite\":1,\"extract\":1,\"assets\":1}"
+    },
+    {
+      "name": "G1-2 驳回（带意见）→ 门 rejected＋run 置 needs_attention＋决断日志记驳回",
+      "pass": true,
+      "detail": "run=needs_attention error=审美门驳回（G1 视觉定版门）：穗穗定妆脸太圆，重做一版"
+    },
+    {
+      "name": "G1-3 重做后 resume 回门前开第 2 轮重新呈报",
+      "pass": true,
+      "detail": "status=awaiting_asset_approval gate=#3 round=2"
+    },
+    {
+      "name": "G1-4 第 2 轮 REST 决断通过落库",
+      "pass": true,
+      "detail": "http=200"
+    },
+    {
+      "name": "G3-1 第一集在视频生成前停在分镜首验门（video 未执行、包内分镜图全量）",
+      "pass": true,
+      "detail": "status=awaiting_human stage=video video=0 frames=2/2"
+    },
+    {
+      "name": "G2-1 视频后在配音合成前停在定嗓门（tts 未执行、每角色 ≥2 候选）",
+      "pass": true,
+      "detail": "status=awaiting_human stage=tts tts=0 chars=穗穗:2,师父:2"
+    },
+    {
+      "name": "G2-2 决断 selections 落定嗓：所选 voice 落库并锁定",
+      "pass": true,
+      "detail": "http=200 voice=voice-c1-b locked=true"
+    },
+    {
+      "name": "G4-1 成片后停在终审门（样片＋封面＋标题成套、未决断未标记成片）",
+      "pass": true,
+      "detail": "status=awaiting_final_review kinds=video,image,text"
+    },
+    {
+      "name": "G4-2 终审决断后 completed；全程决断日志 6 条齐全（G0/G1驳回/G1通过/G3/G2/G4）",
+      "pass": true,
+      "detail": "status=completed log=G0_outline:approved_with_notes | G1_visual_lock:rejected | G1_visual_lock:approved | G3_first_storyboards:approved | G2_voice_lock:approved | G4_final_review:approved_with_notes"
+    },
+    {
+      "name": "EP2-1 第二集不再停 G0（剧级已决断）、直达 G1 停车",
+      "pass": true,
+      "detail": "status=awaiting_asset_approval g0_gates=1"
+    },
+    {
+      "name": "EP2-2 第二集 G3 默认不停车、G2 已定嗓不停车，直达 G4 终审",
+      "pass": true,
+      "detail": "status=awaiting_final_review g3_gate=none tts=1"
+    },
+    {
+      "name": "EP2-3 第二集终审 approve 后 completed",
+      "pass": true,
+      "detail": "status=completed"
+    },
+    {
+      "name": "EP3-1 开关 storyboard_gate_all_episodes=true 时第三集也停 G3",
+      "pass": true,
+      "detail": "status=awaiting_human stage=video gate=#10"
+    },
+    {
+      "name": "EP3-2 G3 决断后续跑并完成全程",
+      "pass": true,
+      "detail": "status=completed"
+    }
+  ],
+  "summary": {
+    "total": 19,
+    "pass": 19,
+    "fail": 0
+  },
+  "finished_at": "2026-12-10T02:45:56.511Z"
+}

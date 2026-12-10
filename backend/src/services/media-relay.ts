@@ -332,7 +332,7 @@ export async function uploadLocalMediaToRelay(localRelativePath: string, cfg = g
     return cached.url
   }
 
-  const objectKey = `huobao-relay/${hash}${ext}`
+  const objectKey = `suisui-relay/${hash}${ext}`
   const contentType = guessContentType(ext)
   const putReq = buildSignedPutRequest(cfg, objectKey, buf, contentType)
 
@@ -378,11 +378,11 @@ export async function probeMediaRelayConnection(draftInput?: Record<string, any>
     throw new Error('请填写完整的 Endpoint、Bucket、AccessKey ID 与 Secret Access Key')
   }
 
-  const testObjectUrl = buildS3ObjectUrl(cfg, 'huobao-relay/_probe.txt')
+  const testObjectUrl = buildS3ObjectUrl(cfg, 'suisui-relay/_probe.txt')
   await assertSafeProbeUrl(testObjectUrl.toString())
 
-  const payload = Buffer.from(`huobao-relay-probe-${Date.now()}`, 'utf8')
-  const putReq = buildSignedPutRequest(cfg, 'huobao-relay/_probe.txt', payload, 'text/plain')
+  const payload = Buffer.from(`suisui-relay-probe-${Date.now()}`, 'utf8')
+  const putReq = buildSignedPutRequest(cfg, 'suisui-relay/_probe.txt', payload, 'text/plain')
   const putResp = await fetch(putReq.url, {
     method: 'PUT',
     headers: putReq.headers,
@@ -399,7 +399,7 @@ export async function probeMediaRelayConnection(draftInput?: Record<string, any>
     }
   }
 
-  const getUrl = buildPresignedGetUrl(cfg, 'huobao-relay/_probe.txt', 300)
+  const getUrl = buildPresignedGetUrl(cfg, 'suisui-relay/_probe.txt', 300)
   const getResp = await fetch(getUrl, { redirect: 'follow', signal: AbortSignal.timeout(15_000) })
   if (!getResp.ok) {
     return {

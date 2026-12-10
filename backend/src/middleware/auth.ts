@@ -2,14 +2,14 @@ import crypto from 'node:crypto'
 import type { Context, Next } from 'hono'
 import { getCookie } from 'hono/cookie'
 
-export const SESSION_COOKIE_NAME = 'huobao_session'
+export const SESSION_COOKIE_NAME = 'suisui_session'
 
 // 进程内随机派生密钥，结合访问口令用于签发 Session 与静态媒体临时 URL
 const INSTANCE_SECRET = crypto.randomBytes(32).toString('hex')
 
 export function getConfiguredAccessToken(): string | null {
-  if (process.env.HUOBAO_DESKTOP === '1') return null
-  const token = (process.env.HUOBAO_ACCESS_TOKEN || '').trim()
+  if (process.env.SUISUI_DESKTOP === '1') return null
+  const token = (process.env.SUISUI_ACCESS_TOKEN || '').trim()
   return token || null
 }
 
@@ -36,7 +36,7 @@ export function verifyAccessToken(candidate: string): boolean {
 
 export function createSessionValue(): string {
   const token = getConfiguredAccessToken() || ''
-  return hmacHex(`${INSTANCE_SECRET}:${token}`, 'huobao-authenticated-session-v1')
+  return hmacHex(`${INSTANCE_SECRET}:${token}`, 'suisui-authenticated-session-v1')
 }
 
 export function isRequestAuthenticated(c: Context): boolean {

@@ -8,7 +8,6 @@ import { buildAgentRequestContext } from '../agents/context.js'
 import { loadBasePromptFile } from '../agents/prompts.js'
 import { mastra } from '../mastra/index.js'
 import { getConfigById, getTextConfig } from '../services/ai.js'
-import { calculateFiremuxTextCost, isFiremuxBaseUrl, type FiremuxCostResult } from '../services/firemux-pricing.js'
 import { success, badRequest } from '../utils/response.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
@@ -20,29 +19,6 @@ function extractTokenCounts(usage: any): { inputTokens: number; outputTokens: nu
   const outputTokens = Number(usage.outputTokens ?? usage.completionTokens ?? usage.output_tokens ?? usage.completion_tokens ?? 0) || 0
   const cachedInputTokens = Number(usage.cachedInputTokens ?? usage.cached_input_tokens ?? usage.cacheReadInputTokens ?? 0) || 0
   return { inputTokens, outputTokens, cachedInputTokens }
-}
-
-async function computeAgentFiremuxCost(
-  agentType: string,
-  modelOverride: string | undefined,
-  textConfigId: number | undefined,
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
-): Promise<FiremuxCostResult | null> {
-  try {
-    const textConfig = (textConfigId ? await getConfigById(textConfigId) : null) || await getTextConfig()
-    if (!isFiremuxBaseUrl(textConfig.baseUrl)) return null
-    const promptFile = await loadBasePromptFile(agentType)
-    const modelName = modelOverride || promptFile?.model || textConfig.model
-    return await calculateFiremuxTextCost({
-      baseUrl: textConfig.baseUrl,
-      model: modelName,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cachedInputTokens: usage.cachedInputTokens,
-    })
-  } catch {
-    return null
-  }
 }
 
 // Mastra v1.17 的 ToolCallChunk / ToolResultChunk 结构：
@@ -214,13 +190,11 @@ app.post('/:type/stream', async (c) => {
       const effectiveUsage = (parsedFinal.inputTokens + parsedFinal.outputTokens) > 0
         ? parsedFinal
         : { inputTokens: stepInputTokens, outputTokens: stepOutputTokens, cachedInputTokens: stepCachedTokens }
-      const cost = await computeAgentFiremuxCost(agentType, body.model || undefined, body.config_id || undefined, effectiveUsage)
 
       const elapsed = ((performance.now() - startTime) / 1000).toFixed(1)
       logTaskSuccess('AgentStream', agentType, {
         elapsedSeconds: elapsed,
         tools: collectedCalls.map(tc => tc.toolName),
-        ...(cost ? { costUsd: cost.cost_usd, costCny: cost.cost_cny, tokens: cost.usage?.total_tokens } : {}),
       })
 
       await stream.writeSSE({
@@ -231,7 +205,6 @@ app.post('/:type/stream', async (c) => {
           toolCalls: collectedCalls,
           toolResults: collectedResults,
           elapsedSeconds: elapsed,
-          ...(cost ? { cost } : {}),
         }),
       })
     } catch (err: any) {
@@ -293,10 +266,8 @@ app.post('/:type/chat', async (c) => {
 
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1)
     const chatUsage = extractTokenCounts((result as any)?.totalUsage ?? (result as any)?.usage)
-    const cost = await computeAgentFiremuxCost(agentType, body.model || undefined, body.config_id || undefined, chatUsage)
     logTaskSuccess('Agent', agentType, {
       elapsedSeconds: elapsed,
-      ...(cost ? { costUsd: cost.cost_usd, costCny: cost.cost_cny, tokens: cost.usage?.total_tokens } : {}),
     })
 
     // 收集所有 tool calls 和 results
@@ -323,7 +294,6 @@ app.post('/:type/chat', async (c) => {
       text: result.text || '',
       toolCalls: normalizedToolCalls,
       toolResults: normalizedToolResults,
-      ...(cost ? { cost } : {}),
     })
   } catch (err: any) {
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1)

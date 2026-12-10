@@ -230,3 +230,72 @@
 - **文档同步**：`docs/FEATURE-MAP.md` 头注指针与 §8 脚手架行、`docs/ARCHITECTURE.md` §7、`.gitignore` 注释均已改指新落点；全仓活引用复查无死指针（BUILD-LOG 历史段落与 corrections 记录原文为留痕，不改）。
 - **业务代码零改动**：本批只动文档与 `.pstack/` 技能面。验收：后端 typecheck 通过、后端测试 110/110、前端测试 21/21（裁剪后复跑）。
 - 远程推送：沿既定口径只做本地 git 提交，未 push。
+- 增量推送完成记：脚手架换代增量（vendored pstack 等 84 个文本文件）已 1 批推上 GitHub main，新顶端 b5afe78；抽查 .pstack/VENDORED.md、AGENTS.md、docs/pstack-evaluation.md 远程 SHA 与本地逐一相同；删除项 docs/rules-enforcement-map.md 已由另一通道在远程落地（39d2712）。
+
+---
+
+## 阶段 5（人工审美门体系）— 2026-12-10
+
+用户定版规则：凡属审美决断的环节，自动与半自动两种模式都必须停下来等人决断，不许自动模式自己放行。本阶段把原阶段 4 的两个检查点（资产定版/成片终审）体系化为五道一等审美门。
+
+做了什么：
+- **新表 `aesthetic_gates`**（schema.ts + sqlite-schema.ts DDL/索引）：gate_type 固定枚举、round、status（awaiting→approved/approved_with_notes/rejected）、packet（待决断包 JSON）、决断人/意见/selections/决断时间。`series_bibles` 加 `decision_log` 列（DDL + 旧库 ALTER 补列），每次决断回写一条（谁/何时/哪道门/第几轮/结论/意见，只追加），`presentBible` 解析带出。
+- **服务层 `services/aesthetic-gates.ts`**：五门待决断包构建（G0 题材+大纲+主角设定方向；G1 定妆/造型/场景/道具图成套；G2 逐角色 ≥2 候选+当前绑定；G3 第一集全量分镜图；G4 样片+封面+标题）、`openGate` 幂等开门（awaiting 不重复建、驳回后开 round+1、剧级门 G0/G2 按 drama scope 查门）、`decideGate` 决断落库（带意见通过/驳回必须有意见；G2 selections 必须覆盖全部角色且所选在候选内，落 `character_voices` 并锁定——决断即生效；驳回置关联 run needs_attention 并清 pending、记 rejected_gate_id）、`isGateSatisfied`（最新门已通过，或 G2 材料捷径：全剧角色定嗓均已人工锁定）。
+- **pipeline 集成五处停车**（services/pipeline.ts）：G0 在 driveLoop 入口（剧级，未决断不许进入资产生产，run 置 awaiting_human/stage=rewrite）；G1 扩展检查点1（storyboards 前，awaiting_asset_approval，放行口径 = checkpoints 或 G1 门已决断，二者同一记录）；G3 在 video 步前（第一集必停；run 选项 `storyboardGateAllEpisodes` 可切每集必停，REST `storyboard_gate_all_episodes` 与 CLI `--g3-all` 透传）；G2 在 tts 步前（awaiting_human）；G4 扩展检查点2（awaiting_final_review，未决断不许 completed 标记成片）。resumePipeline：awaiting_human 分支（门已决断直接交回、待决断须 approve 且决断在此落库、未决断直接抛错不许放行）；G1/G4 分支同口径先决断关联门；needs_attention 分支区分门驳回（回原门前重新呈报）与质检重抽（原 qc 路径）。
+- **REST 决断接口 `routes/gates.ts`**（index.ts 挂载）：GET /gates（过滤 drama/episode/status/gate_type）、GET /gates/:id、POST /gates/open、POST /gates/:id/decide——自动与半自动共用同一接口、同一份决断记录。
+- **前端决断面板**：`frontend/app/components/episode/GateDecisionPanel.vue`（集页顶部，5 秒轮询待决断门；材料按图/音频试听/视频/文本呈现，G2 逐角色候选单选+试听；三决断按钮，通过/带意见通过/驳回重做，后两者前端先拦无意见；决断后自动 resume 交回 run）+ useApi.ts 新增 gateAPI/pipelineAPI + episode.vue 挂载 + 结构测试 4 例（frontend/tests/gate-decision-panel-structure.test.mjs，已挂进 npm test）。
+- **stage4-dryrun 夹具补前置（保精神）**：makeDrama 内新增 G0 开门+决断通过两行——阶段 5 后 pipeline 启动先查 G0，阶段 4 干跑的主题是编排本身，G0 属新前置夹具，其余断言未动。
+
+规格对账表：
+
+| 规格条目 | 验收证据 |
+|---|---|
+| 五道门 gate 类型固定枚举、状态落库可查可恢复 | aesthetic_gates 表 + GATE_TYPES 枚举；stage5-dryrun 全程查门记录 |
+| G0 未决断不许进入资产生产 | stage5-dryrun G0-1（启动即停、rewrite=0）/G0-4（未决断 resume 抛错） |
+| G1 未决断不许锁定资产版本 | G1-1（资产后停车、包成套）/G1-2（驳回 needs_attention）/G1-3（重做后第 2 轮）/G1-4 |
+| G2 每角色 ≥2 候选、未决断不许批量合成配音 | G2-1（tts 前停车、候选 2/人）/G2-2（selections 落定嗓并锁定） |
+| G3 第一集全量过目、后续集默认不停、可开关切回每集必停 | G3-1（video 前停车、包 2/2 镜）/EP2-2（第二集不停）/EP3-1（开关=true 第三集停） |
+| G4 未决断不许标记成片 | G4-1（终审停车、样片+封面+标题成套）/G4-2（决断后 completed） |
+| 双模式共用同一状态与决断记录（待决断包+三决断入口） | REST 决断贯穿 G0/G1/G2（restDecide）且 pipeline resume 认账续跑；前端面板同接口 |
+| 决断记录落库并回写圣经决断日志 | G0-5/G1-2/G4-2（decision_log 6 条：含驳回与带意见通过） |
+| 干跑证据落盘、external_api_called=false | BUILD-evidence/stage5-dryrun.json（19/19） |
+| 活文档同步 | docs/FEATURE-MAP.md §9 + §4/§6 修订、docs/ARCHITECTURE.md §1/§3/§5/§6 修订 |
+
+验收证据：
+- 干跑：`cd backend && npx tsx scripts/stage5-dryrun.ts` → 19/19 断言 pass，证据 `BUILD-evidence/stage5-dryrun.json`。覆盖：G0 停车/幂等开门/未决断 resume 被拒/REST 带意见通过+决断日志 → G1 停车/驳回 needs_attention/换图重做/第 2 轮通过 → G3 第一集停车 → G2 停车/selections 落定嗓锁定 → G4 停车/带意见通过/completed → 第二集 G0/G2/G3 均不停车直达终审 → 第三集开每集必停开关停 G3 后完成。
+- 回归：阶段 1/2/3/4 干跑重跑仍全过（14/14、13/13、11/11、17/17）；后端 typecheck 通过；后端测试 110/110；前端测试 25/25（原 21 + 新增结构测试 4）。
+- 活接口冒烟：临时库启动后端，GET /health ok、GET /gates?status=awaiting 返回空列表、POST /gates/open 非法 gate_type 返回 400 并列明固定枚举。
+
+遗留/说明：
+- **工作区既有未提交变更未纳入本提交**：开工时工作区已有约 60 个文件的未提交改动（品牌改名等，非本阶段产物），本提交只含阶段 5 文件清单；`backend/src/index.ts` 仅以补丁方式暂存本阶段的两处 gates 挂载 hunk，同文件内的改名 hunk 留在工作区未动。
+- G4「不许进入批量队列的下一部」的落点：批量队列（batch.ts）是逐镜生成线、不产成片，与 pipeline 成片线相互独立；本阶段保证的是 pipeline 线未过 G4 不置 completed（不标记成片）。批量线如需按剧终审拦截，属后续议题，显名未做。
+- 半自动手点路径（界面逐步点原版路由）不经 pipeline 时，门以待决断面板呈报与决断接口落记录；对单个生成 API 的硬拦截仍沿用既有 preflight 门口径，未在本阶段扩大拦截面，显名。
+- 生产环境 G2 候选样本由试听生成环节写入 character_voices.audition_records（本阶段包构建与决断校验已按此契约实现）；候选不足 2 个时包内 warnings 显名提示。
+- 远程推送：沿既定口径只做本地 git 提交，未 push。
+
+---
+
+## 品牌清扫轮（2026-12-10）：全仓去「火宝 / Huobao / firemux」
+
+**任务口径**：原版品牌的一切产品面痕迹清除，产品只围绕「穗穗短剧工坊 / Suisui Drama Studio」；动手前基线命中约 925 处（四关键词，含大小写/拼音）。
+
+### 处置分布（按命中点计，约数）
+- **改造（非改名）约 120 处**：①设置页「火宝快捷配置」整体改造为「百炼快捷配置」——一把百炼 API Key 一键写入四线（文本=通义 DashScope 兼容端点 / 图片=万相图像 / 视频=wan3.0-video / 配音=CosyVoice），原 9 条聚合通道预置与节点（.cn/.com）切换全部移除；②为图片/配音两线新写百炼适配器 `adapters/aliyun-image.ts`（DashScope text2image 异步协议；带参考图明确报错不静默丢弃）、`adapters/aliyun-cosyvoice-tts.ts`（SpeechSynthesizer；voiceId 未分配回退默认音色），注册进 registry 与 officialProviders（image +aliyun、tts=[dryrun, aliyun]）；设置页服务分组新增「配音」组；③后端 aiConfigs 探针按 service_type 分流到百炼三线各自路径（空体探针不计费）。
+- **删除约 260 处**：上游聚合网关定价子系统整删——`services/firemux-pricing.ts`（788 行）、generation/agent/extraction 全部估价回写（成本改由阶段 4 cost-ledger 自有价格表核算，costInfo 留 null）、`/ai-configs/firemux-pricing` 路由、前端 `useFiremuxPricing.ts` 与全部价格徽章/预估 UI（模型 chip 徽章、批量视频预估行、任务抽屉与 Agent 完成 toast 的成本展示改走 cost-ledger 数据与新 `useCostFormat.ts`）；HTTP 客户端删跨域名 failover（`swapFiremuxOrigin`），只保留同址退避重试（保「发包前错误才重试防重复扣费」）；上游引流图 10 件（docs/images 的 api-key-cta*/website-cta*）与无引用素材 donate.png、drama.png 删除。
+- **改名约 540 处**：HUOBAO_* → SUISUI_*（env 全量）、huobao.sqlite3 → suisui.sqlite3、cookie huobao_session → suisui_session、IPC 通道 huobao:* → suisui:*、window.huobaoDesktop → suisuiDesktop、桌面 appId com.suisui.drama / productName SuisuiDramaStudio / 包名 suisui-drama-studio-desktop、本地存储键 huobao:* → suisui:*、中转对象前缀 suisui-relay、CSS 类、五语 README 整替、语言包四语品牌文案与新增 serviceType.tts / meta.tts；右上角 GitHub 图标改指 `zb-keen/suisui-drama-studio`。本项目尚无真实用户数据，一律以新口径为准，不做旧配置兼容。
+- **保留署名 3 文件**：`LICENSE`（CC BY-NC-SA 4.0 原文）、`NOTICE.md`（本轮新建，承载上游出处署名）、本 BUILD-LOG 的来源记述——法律署名与工程溯源，不删。**最终 grep 排除集显名为此三件**。
+
+### 关键决策
+- **更新源二选一结论**：改为本项目 GitHub 仓 Releases（后端 server-update 的 FEED_URLS、桌面 updater、发布脚本默认基址、docker-compose 注释四处同口径）；原双源中的上游 installer 域名删除；桌面 COS 发布默认桶（上游作者的桶）取消默认，须显式 COS_BUCKET 指定自有桶。
+- **donor Key 复用判定**：原「双方都是聚合网关地址才复用」推广为 sameOrigin 同源判定（保「同网关一把 Key 通吃」精神，与品牌解耦）。
+- **AGENTS.md 红线 2** 的仓库外原版路径已去名化（只写「仓库外只读参照副本」）；确切路径记此：`~/workspace/goals/3d-3d-studio-capability-pipeline/hidden_files/huobao-drama`。
+- **dev 数据处理**：旧后端进程（PID 24344）按 PID 精确停掉后，`data/huobao.sqlite3{,-wal,-shm}` 三件已删（dev 空数据），现仅 `data/suisui.sqlite3`；后端以新代码重启，启动横幅为「🚀 Suisui Drama Studio TS server」。
+- **测试校准（非品牌项，顺手按原意修正并显名）**：前端 official-provider-settings 的 `/gemini-2.5-flash/`、video-direct 的 `/Seedance 2.0/`、default-model IDs 的 `/doubao-seedream/` 三条既存过时断言按原意收紧为精确匹配；前端全量结构测试与基线对账——清扫零新增失败、修掉 4 个品牌相关失败，其余 16 个失败为五阶段施工既存漂移（与本轮无关，未在本轮处理）；桌面 tests 与基线一致（2 过 2 败，败因为缺构建产物 dist，非本轮引入）。
+
+### 验收证据
+- grep 命令：`grep -rniE 'huobao|firemux|火宝' --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.nuxt --exclude-dir=data --exclude=BUILD-LOG.md --exclude=LICENSE --exclude=NOTICE.md .` → **0 命中**；不排除时仅 BUILD-LOG.md 与 NOTICE.md 两文件有命中（均为署名/溯源）。
+- 后端：`npm run typecheck` ✓；`npm test` **109/109**（基线 110：删定价测试 1 + 删 origin 切换测试 1 + 新增百炼适配器测试 1，净 −1）。
+- 前端：`npm test` **25/25**；品牌相关三文件（default-models-config / official-provider-settings / video-direct-generation-config）单独跑 **10/10**。
+- 截图（本机 dev：后端 5680 新代码 + 前端 3014，headless，external_api_called=false）：`BUILD-evidence/brand-sweep-home.png`（首页：穗穗短剧工坊品牌、无残留）、`BUILD-evidence/brand-sweep-settings.png`（设置页：百炼快捷配置卡在位、四线 13 模型、配音分组已渲染、引导文案为百炼口径）。
+- 活文档同步：FEATURE-MAP 已登记百炼快捷配置行并摘除已删端点；ARCHITECTURE「关键纪律」已补模型口径条。
+- 红线自查：未调外部 API、未填真实 Key、未花钱；只本地提交，未推送。

@@ -30,6 +30,7 @@ const pipelineSvc = await import('../src/services/pipeline.js')
 const mergeSvc = await import('../src/services/ffmpeg-merge.js')
 const { registerAssetVersion, ensureStoryboardPins } = await import('../src/services/asset-versions.js')
 const { upsertSeriesBible } = await import('../src/services/series-bible.js')
+const gatesSvc = await import('../src/services/aesthetic-gates.js')
 const { upsertCharacterVoice } = await import('../src/services/character-voices.js')
 const tasksApp = (await import('../src/routes/tasks.js')).default
 const dry = await import('./pipeline-dryrun-executors.js')
@@ -192,6 +193,9 @@ async function makeEpisode(num: number, title: string, forDrama: number = dramaI
 async function makeDrama(title: string) {
   const id = getInsertId(await db.insert(schema.dramas).values({ title, status: 'draft', createdAt: ts, updatedAt: ts }))
   await upsertSeriesBible(id, { worldview: '干跑世界观' })
+  // 阶段 5 前置：G0 选题大纲门先行决断通过（本干跑的主题是阶段 4 编排，G0 是新前置夹具）
+  const g0 = await gatesSvc.openGate({ gateType: 'G0_outline', dramaId: id })
+  await gatesSvc.decideGate(g0.id, { decision: 'approved', by: 'stage4-dryrun' })
   return id
 }
 // E/F 各场景用独立新剧：extract/assets 的完成性按剧判定，共用旧剧会被旧数据跳过

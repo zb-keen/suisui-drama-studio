@@ -7,7 +7,6 @@ import { mastra } from '../mastra/index.js'
 import { buildAgentRequestContext } from '../agents/context.js'
 import { loadBasePromptFile } from '../agents/prompts.js'
 import { getConfigById, getTextConfig } from './ai.js'
-import { calculateFiremuxTextCost, isFiremuxBaseUrl, type FiremuxCostResult } from './firemux-pricing.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
 export type ExtractTarget = 'characters' | 'scenes' | 'props'
@@ -18,7 +17,6 @@ export interface ExtractTask {
   started_at: string
   finished_at?: string
   error?: string
-  cost?: FiremuxCostResult | null
 }
 
 const tasks = new Map<string, ExtractTask>()
@@ -64,23 +62,6 @@ export function startExtraction(episodeId: number, dramaId: number, target: Extr
         })
       },
     })
-    const usage = (result as any)?.totalUsage ?? (result as any)?.usage
-    if (usage) {
-      try {
-        const textConfig = (opts.configId ? await getConfigById(opts.configId) : null) || await getTextConfig()
-        if (isFiremuxBaseUrl(textConfig.baseUrl)) {
-          const promptFile = await loadBasePromptFile('extractor')
-          const modelName = opts.model || promptFile?.model || textConfig.model
-          task.cost = await calculateFiremuxTextCost({
-            baseUrl: textConfig.baseUrl,
-            model: modelName,
-            inputTokens: Number(usage.inputTokens ?? usage.promptTokens ?? 0),
-            outputTokens: Number(usage.outputTokens ?? usage.completionTokens ?? 0),
-            cachedInputTokens: Number(usage.cachedInputTokens ?? 0),
-          })
-        }
-      } catch {}
-    }
     return result
   })()
     .then((result: any) => {
@@ -91,7 +72,6 @@ export function startExtraction(episodeId: number, dramaId: number, target: Extr
         episodeId,
         steps: result?.steps?.length,
         toolCalls: toolNames.join(',') || undefined,
-        ...(task.cost ? { costUsd: task.cost.cost_usd, costCny: task.cost.cost_cny } : {}),
         reply: (result?.text || '').slice(0, 300) || undefined,
       })
     })

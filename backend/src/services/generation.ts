@@ -16,7 +16,6 @@ import { downloadFile, fetchImageAsCompressedDataUrl, generateImageThumb, readIm
 import { extractVideoPoster } from '../utils/video-poster.js'
 import { getImageAdapter, getVideoAdapter } from './adapters/registry.js'
 import type { AIConfig } from './adapters/types.js'
-import { calculateFiremuxImageCost, calculateFiremuxVideoCost, isFiremuxBaseUrl, type FiremuxCostResult } from './firemux-pricing.js'
 import { signPublicStaticUrl } from '../middleware/auth.js'
 import { buildChannelKey, defaultConcurrencyLimit, isChannelTaskActive, scheduleChannelTask } from './task-queue.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn, redactUrl } from '../utils/task-logger.js'
@@ -213,46 +212,6 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
   }
 }
 
-async function estimateTaskFiremuxCost(
-  type: TaskType,
-  baseUrl: string | null | undefined,
-  model: string | null | undefined,
-  params: Record<string, any>,
-  extra?: {
-    duration?: number | null
-    rawResult?: any
-    responseHeaders?: Headers | null
-  },
-): Promise<FiremuxCostResult | null> {
-  if (!isFiremuxBaseUrl(baseUrl) || !model) return null
-  try {
-    if (type === 'image') {
-      return await calculateFiremuxImageCost({
-        baseUrl,
-        model,
-        size: typeof params.size === 'string' ? params.size : undefined,
-        quality: typeof params.quality === 'string' ? params.quality : undefined,
-        count: 1,
-        usageMetadata: extra?.rawResult?.usageMetadata || extra?.rawResult?.usage_metadata || null,
-        responseHeaders: extra?.responseHeaders || null,
-      })
-    }
-    const refVideos = Array.isArray(params.referenceVideoUrls) ? params.referenceVideoUrls : []
-    return await calculateFiremuxVideoCost({
-      baseUrl,
-      model,
-      duration: extra?.duration ?? params.resultDuration ?? params.duration ?? 5,
-      resolution: typeof params.resolution === 'string' ? params.resolution : undefined,
-      aspectRatio: typeof params.aspectRatio === 'string' ? params.aspectRatio : undefined,
-      hasVideoInput: refVideos.length > 0,
-      usage: extra?.rawResult?.usage || extra?.rawResult?.task?.usage || null,
-      responseHeaders: extra?.responseHeaders || null,
-    })
-  } catch {
-    return null
-  }
-}
-
 async function createTask(
   type: TaskType,
   config: AIConfig,
@@ -269,7 +228,6 @@ async function createTask(
   params: Record<string, unknown>,
 ): Promise<number> {
   const ts = now()
-  const initialCost = await estimateTaskFiremuxCost(type, config.baseUrl, fields.model || config.model, params)
   const res = await db.insert(schema.sysTask).values({
     type,
     ...fields,
@@ -278,7 +236,7 @@ async function createTask(
     configBaseUrl: config.baseUrl,
     stage: 'queued',
     params: JSON.stringify(params),
-    costInfo: initialCost ? JSON.stringify(initialCost) : null,
+    costInfo: null,
     status: 'processing',
     createdAt: ts,
     updatedAt: ts,
@@ -374,7 +332,7 @@ async function processTask(id: number, config: AIConfig) {
       body: isMultipart ? `[multipart/form-data: ${[...(body as FormData).keys()].join(', ')}]` : body,
     })
 
-    // 建连前网络故障（UND_ERR_CONNECT_TIMEOUT/DNS/拒绝连接）安全退避重试并支持 Firemux .com <-> .cn 自动容灾；
+    // 建连前网络故障（UND_ERR_CONNECT_TIMEOUT/DNS/拒绝连接）安全退避重试；
     // 上游 429 速率限制自适应指数退避重试（解析 Retry-After，最多重试 3 次）
     let resp!: Response
     const maxSubmitAttempts = 4
@@ -391,7 +349,6 @@ async function processTask(id: number, config: AIConfig) {
         {
           maxRetries: 2,
           backoffMs: [800, 2_500],
-          allowFiremuxFailover: true,
           onRetry: ({ attempt: retryAttempt, delayMs, codes, failover, nextUrl }) => {
             logTaskWarn(label, 'connect-retry', {
               id,
@@ -414,8 +371,8 @@ async function processTask(id: number, config: AIConfig) {
       await new Promise(r => setTimeout(r, waitMs))
     }
 
-    // Firemux 在响应头提供内部任务编号；即使 JSON 响应体中断也能查询原任务。
-    const gatewayTaskId = resp.headers.get('X-Firemux-Task-Id') || resp.headers.get('X-Huobao-Task-Id')
+    // 部分上游会在响应头提供内部任务编号；即使 JSON 响应体中断也能查询原任务。
+    const gatewayTaskId = resp.headers.get('X-Gateway-Task-Id')
     if (type === 'video' && gatewayTaskId) {
       await markPolling(id, gatewayTaskId)
       record.taskId = gatewayTaskId
@@ -526,7 +483,7 @@ async function pollTask(record: SysTaskRecord, config: AIConfig, taskId: string)
           headers,
           signal: AbortSignal.timeout(remainingMs),
         },
-        { maxRetries: 1, backoffMs: [500], allowFiremuxFailover: true },
+        { maxRetries: 1, backoffMs: [500] },
       )
       if (!resp.ok) continue
       const result = await resp.json() as any
@@ -589,12 +546,10 @@ async function handleImageComplete(
   await generateImageThumb(localPath)
 
   const params = parseTaskParams(record.params)
-  const cost = await estimateTaskFiremuxCost('image', record.configBaseUrl, record.model, params, meta)
   await db.update(schema.sysTask)
     .set({
       resultUrl: imageUrl,
       localPath,
-      ...(cost ? { costInfo: JSON.stringify(cost) } : {}),
       status: 'completed',
       completedAt: now(),
       updatedAt: now(),
@@ -607,7 +562,6 @@ async function handleImageComplete(
     id: record.id,
     provider: record.provider,
     localPath,
-    ...(cost ? { costUsd: cost.cost_usd, costCny: cost.cost_cny } : {}),
   })
 
   await writeBackImageAssets(record, localPath)
@@ -623,11 +577,9 @@ async function handleImageCompleteBase64(
   await generateImageThumb(localPath)
 
   const params = parseTaskParams(record.params)
-  const cost = await estimateTaskFiremuxCost('image', record.configBaseUrl, record.model, params, meta)
   await db.update(schema.sysTask)
     .set({
       localPath,
-      ...(cost ? { costInfo: JSON.stringify(cost) } : {}),
       status: 'completed',
       completedAt: now(),
       updatedAt: now(),
@@ -641,7 +593,6 @@ async function handleImageCompleteBase64(
     provider: record.provider,
     mimeType,
     localPath,
-    ...(cost ? { costUsd: cost.cost_usd, costCny: cost.cost_cny } : {}),
   })
 
   await writeBackImageAssets(record, localPath)
@@ -740,15 +691,9 @@ async function handleVideoComplete(
 ) {
   // 先落库地址与实际时长；后续下载失败仍可恢复，且不重新提交生成。
   const params: Record<string, any> = { ...parseTaskParams(record.params), resultDuration: duration }
-  const cost = await estimateTaskFiremuxCost('video', record.configBaseUrl, record.model, params, {
-    duration: duration ?? params.duration,
-    rawResult: meta?.rawResult,
-    responseHeaders: meta?.responseHeaders,
-  })
   await db.update(schema.sysTask).set({
     resultUrl: videoUrl,
     params: JSON.stringify(params),
-    ...(cost ? { costInfo: JSON.stringify(cost) } : {}),
     stage: 'downloading',
     status: 'processing',
     errorCode: null,
@@ -770,8 +715,7 @@ async function handleVideoComplete(
         .where(eq(schema.storyboards.id, record.storyboardId)).run()
       tx.update(schema.sysTask).set({
         localPath,
-        ...(cost ? { costInfo: JSON.stringify(cost) } : {}),
-        status: 'completed',
+          status: 'completed',
         stage: 'completed',
         errorCode: null,
         errorMsg: null,
@@ -784,15 +728,6 @@ async function handleVideoComplete(
     if (record.storyboardId) {
       void runAutoStoryboardQc(record.storyboardId).catch(err =>
         logTaskError('QC', 'auto-qc', { storyboardId: record.storyboardId, error: err?.message }))
-    }
-    if (cost) {
-      logTaskSuccess('VideoTask', 'firemux-cost', {
-        id: record.id,
-        model: cost.model,
-        costUsd: cost.cost_usd,
-        costCny: cost.cost_cny,
-        breakdown: cost.breakdown,
-      })
     }
   } catch (error) {
     await failTask(record.id, safeTaskError(error), 'delivery_failed')
@@ -834,7 +769,7 @@ export async function recoverVideoTask(id: number): Promise<void> {
         // 签名链接可能过期：重新查询原任务拿新地址。
       }
       const originalConfig = config ?? await recoveryConfig(record)
-      // Firemux 的交付恢复是独立接口；只在其明确返回交付失败时调用。
+      // MiniMax 的交付恢复是独立接口；只在其明确返回交付失败时调用。
       if (record.provider === 'minimax' && (record.errorCode === 'delivery_failed' || record.stage === 'transferring') && !record.resultUrl) {
         const req = getVideoAdapter('minimax').buildPollRequest(originalConfig, record.taskId!)
         const resp = await fetch(`${req.url}/recover`, { method: 'POST', headers: req.headers, signal: AbortSignal.timeout(30_000) })

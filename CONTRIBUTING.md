@@ -1,6 +1,6 @@
-# Contributing to Huobao Drama (火宝短剧贡献指南)
+# Contributing to Suisui Drama Studio (穗穗短剧工坊贡献指南)
 
-感谢你对 **Huobao Drama** 的关注与贡献！本文档介绍项目的本地开发环境搭建、模块扩展规范（模型适配器、Mastra Agent 技能）以及提交 Pull Request 的标准流程。
+感谢你对 **Suisui Drama Studio（穗穗短剧工坊）** 的关注与贡献！本文档介绍项目的本地开发环境搭建、模块扩展规范（模型适配器、Mastra Agent 技能）以及提交 Pull Request 的标准流程。
 
 ---
 

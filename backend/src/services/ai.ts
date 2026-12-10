@@ -46,10 +46,10 @@ export function parseConfigMaxConcurrency(settingsRaw: string | null | undefined
 
 export const officialProviders: Record<ServiceType, readonly string[]> = {
   text: ['openai', 'gemini', 'anthropic', 'volcengine'],
-  image: ['openai', 'gemini', 'volcengine'],
+  image: ['openai', 'gemini', 'volcengine', 'aliyun'],
   video: ['volcengine', 'minimax', 'aliyun'],
-  // 阶段 3：tts 类别先行注册干跑占位 provider（无外部 API/无 Key），真实厂商后续在此扩展
-  tts: ['dryrun'],
+  // 阶段 3：dryrun 为干跑占位 provider（无外部 API/无 Key）；aliyun 为百炼 CosyVoice 真实厂商
+  tts: ['dryrun', 'aliyun'],
 }
 
 export function isOfficialProvider(serviceType?: string | null, provider?: string | null): boolean {

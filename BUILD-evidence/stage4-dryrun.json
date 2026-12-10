@@ -23,7 +23,7 @@
     {
       "name": "C1 失败任务照样入账（status=failed、已定价）",
       "pass": true,
-      "detail": "row={\"id\":3,\"sysTaskId\":3,\"storyboardId\":1,\"episodeId\":1,\"dramaId\":1,\"provider\":\"dryrun\",\"model\":\"dryrun-video\",\"unitPrice\":2.5,\"quantity\":1,\"cost\":2.5,\"priced\":1,\"status\":\"failed\",\"createdAt\":\"2026-12-10T01:53:28.462Z\"}"
+      "detail": "row={\"id\":3,\"sysTaskId\":3,\"storyboardId\":1,\"episodeId\":1,\"dramaId\":1,\"provider\":\"dryrun\",\"model\":\"dryrun-video\",\"unitPrice\":2.5,\"quantity\":1,\"cost\":2.5,\"priced\":1,\"status\":\"failed\",\"createdAt\":\"2026-12-10T02:50:32.868Z\"}"
     },
     {
       "name": "C2 价格未知时 cost=null 且 priced=false（不假装 0 元）",
@@ -96,5 +96,5 @@
     "pass": 17,
     "fail": 0
   },
-  "finished_at": "2026-12-10T01:53:31.702Z"
+  "finished_at": "2026-12-10T02:50:39.452Z"
 }

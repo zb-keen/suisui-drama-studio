@@ -29,6 +29,7 @@ import { assetVersionsApp, storyboardPinsApp } from './routes/assetVersions.js'
 import { bibleApp } from './routes/bible.js'
 import { voicesApp } from './routes/voices.js'
 import { stage4App } from './routes/stage4.js'
+import { gatesApp } from './routes/gates.js'
 import { apiAuthMiddleware, staticAuthMiddleware } from './middleware/auth.js'
 import { requestLogger, errorHandler } from './middleware/logger.js'
 import { resumeInterruptedTasks } from './services/generation.js'
@@ -57,7 +58,7 @@ app.use('*', errorHandler)
 // Health check（version 供部署巡检/更新检查核对当前运行版本）
 app.get('/api/v1/health', (c) => c.json({
   status: 'ok',
-  version: process.env.HUOBAO_VERSION || undefined,
+  version: process.env.SUISUI_VERSION || undefined,
   timestamp: new Date().toISOString(),
 }))
 
@@ -88,6 +89,7 @@ api.route('/', storyboardPinsApp)
 api.route('/', bibleApp)
 api.route('/', voicesApp)
 api.route('/', stage4App)
+api.route('/', gatesApp)
 
 app.route('/api/v1', api)
 
@@ -106,7 +108,7 @@ app.use('*', serveStatic({ root: distPath }))
 app.get('*', serveStatic({ root: distPath, path: 'index.html' }))
 
 const port = Number(process.env.PORT || 5680)
-console.log(`🚀 Huobao Drama TS server on http://localhost:${port}`)
+console.log(`🚀 Suisui Drama Studio TS server on http://localhost:${port}`)
 
 await resumeInterruptedTasks()
 

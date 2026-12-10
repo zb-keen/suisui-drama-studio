@@ -22,14 +22,14 @@ RUN npm run bundle && npm prune --omit=dev
 
 # ===== 运行时 =====
 FROM node:22-bookworm-slim
-ARG HUOBAO_VERSION=dev
+ARG SUISUI_VERSION=dev
 ENV NODE_ENV=production \
-    HUOBAO_VERSION=${HUOBAO_VERSION} \
+    SUISUI_VERSION=${SUISUI_VERSION} \
     PORT=5680 \
     FFMPEG_BIN=/usr/bin/ffmpeg \
     FFPROBE_BIN=/usr/bin/ffprobe \
-    HUOBAO_DATA_DIR=/app/data \
-    SQLITE_PATH=/app/data/huobao.sqlite3 \
+    SUISUI_DATA_DIR=/app/data \
+    SQLITE_PATH=/app/data/suisui.sqlite3 \
     WORKSPACE_PATH=/app/data/workspace \
     FRONTEND_DIST=/app/frontend-dist
 

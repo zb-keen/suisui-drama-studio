@@ -58,7 +58,7 @@
     {
       "name": "显式解锁后改绑成功且 updated_at 刷新",
       "pass": true,
-      "detail": "unlocked=false new_voice=sui-female-02 updated_at=2026-12-10T02:01:25.967Z"
+      "detail": "unlocked=false new_voice=sui-female-02 updated_at=2026-12-10T02:50:21.605Z"
     }
   ],
   "summary": {
@@ -66,5 +66,5 @@
     "pass": 11,
     "fail": 0
   },
-  "finished_at": "2026-12-10T02:01:25.967Z"
+  "finished_at": "2026-12-10T02:50:21.605Z"
 }

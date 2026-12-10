@@ -120,6 +120,7 @@ stage4App.post('/pipeline/episodes/:id/run', async c => {
     const run = await startEpisodePipeline(episodeId, productionExecutors, {
       maxStoryboardRetries: body?.max_storyboard_retries != null ? Number(body.max_storyboard_retries) : undefined,
       episodeBudget: body?.episode_budget != null ? Number(body.episode_budget) : undefined,
+      storyboardGateAllEpisodes: body?.storyboard_gate_all_episodes === true ? true : undefined,
     })
     return created(c, run)
   } catch (err: any) {

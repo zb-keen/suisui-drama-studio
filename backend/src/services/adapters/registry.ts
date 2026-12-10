@@ -8,7 +8,9 @@ import { VolcEngineImageAdapter } from './volcengine-image'
 import { VolcEngineVideoAdapter } from './volcengine-video'
 import { MiniMaxVideoAdapter } from './minimax-video'
 import { AliyunWanVideoAdapter } from './aliyun-wan-video'
+import { AliyunImageAdapter } from './aliyun-image'
 import { DryRunTTSAdapter } from './dryrun-tts'
+import { AliyunCosyVoiceTTSAdapter } from './aliyun-cosyvoice-tts'
 import type { ImageProviderAdapter, VideoProviderAdapter, TTSProviderAdapter } from './types'
 
 // 图片 Adapter 注册表
@@ -16,6 +18,7 @@ export const imageAdapters: Record<string, ImageProviderAdapter> = {
   openai: new OpenAIImageAdapter(),
   gemini: new GeminiImageAdapter(),
   volcengine: new VolcEngineImageAdapter(),
+  aliyun: new AliyunImageAdapter(),
 }
 
 // 视频 Adapter 注册表
@@ -47,9 +50,10 @@ export function getVideoAdapter(provider: string): VideoProviderAdapter {
   return adapter
 }
 
-// TTS Adapter 注册表（阶段 3）：先行 dryrun 占位适配器，真实厂商按同一接口注册
+// TTS Adapter 注册表（阶段 3）：dryrun 占位适配器 + 百炼 CosyVoice 真实厂商适配器
 export const ttsAdapters: Record<string, TTSProviderAdapter> = {
   dryrun: new DryRunTTSAdapter(),
+  aliyun: new AliyunCosyVoiceTTSAdapter(),
 }
 
 /**

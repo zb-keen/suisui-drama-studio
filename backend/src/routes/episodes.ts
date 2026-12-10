@@ -303,7 +303,7 @@ app.get('/:id/generation-tasks', async (c) => {
   return success(c, {
     tasks: serializedTasks,
     merges: toSnakeCaseArray(merges),
-    firemux_cost_summary: billedCount > 0
+    cost_summary: billedCount > 0
       ? {
           total_usd: Math.round(totalUsd * 1_000_000) / 1_000_000,
           total_cny: Math.round(totalCny * 10_000) / 10_000,

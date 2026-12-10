@@ -30,6 +30,7 @@ async function main() {
     const run = await startEpisodePipeline(Number(arg('episode')), executors, {
       maxStoryboardRetries: arg('max-retries') ? Number(arg('max-retries')) : undefined,
       episodeBudget: arg('budget') ? Number(arg('budget')) : undefined,
+      storyboardGateAllEpisodes: has('g3-all') ? true : undefined,
     })
     console.log(JSON.stringify(run, null, 2))
     return

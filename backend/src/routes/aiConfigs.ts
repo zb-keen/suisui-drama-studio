@@ -5,7 +5,6 @@ import { success, notFound, created, badRequest, now } from '../utils/response.j
 import { toSnakeCase } from '../utils/transform.js'
 import { joinProviderUrl } from '../services/adapters/url.js'
 import { isOfficialProvider, parseConfigTemperature } from '../services/ai.js'
-import { getFiremuxPricingSnapshot, isFiremuxBaseUrl } from '../services/firemux-pricing.js'
 import { assertSafeProbeUrl, SsrfBlockedError } from '../utils/ssrf-guard.js'
 import { redactUrl, logTaskError, logTaskProgress, logTaskSuccess } from '../utils/task-logger.js'
 
@@ -17,6 +16,16 @@ export function maskApiKey(raw?: string | null): string {
   if (!s) return ''
   if (s.length <= 8) return '****'
   return `${s.slice(0, 3)}****${s.slice(-4)}`
+}
+
+/** 两个 base_url 是否同源（同协议+同主机+同端口），用于同网关 Key 复用判定 */
+function sameOrigin(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false
+  try {
+    return new URL(a).origin === new URL(b).origin
+  } catch {
+    return false
+  }
 }
 
 /** 归一化 temperature 入参：null=未设置；合法值 0~2；非法抛错 */
@@ -35,7 +44,6 @@ function withParsedFields(r: any) {
     api_key: '',
     has_api_key: hasApiKey,
     api_key_masked: maskApiKey(r.apiKey),
-    is_firemux: isFiremuxBaseUrl(r.baseUrl),
     model: r.model ? JSON.parse(r.model) : [],
     temperature: parseConfigTemperature(r.settings),
   }
@@ -133,7 +141,27 @@ function buildProbe(serviceType: string, provider: string, baseUrl: string, mode
   }
 
   if (p === 'aliyun') {
-    // Wan 3.0 仅支持异步提交；空请求体不会创建计费任务，仅用于验证地域端点与鉴权是否可达。
+    // 百炼 DashScope 原生接口：空请求体不会创建计费任务，仅用于验证端点与鉴权是否可达。
+    if (serviceType === 'image') {
+      return {
+        method: 'POST',
+        url: joinProviderUrl(baseUrl, '/api/v1', '/services/aigc/text2image/image-synthesis'),
+        headers: {
+          ...bearerHeaders(apiKey, true),
+          'X-DashScope-Async': 'enable',
+        },
+        body: {},
+      }
+    }
+    if (serviceType === 'tts') {
+      return {
+        method: 'POST',
+        url: joinProviderUrl(baseUrl, '/api/v1', '/services/audio/tts/SpeechSynthesizer'),
+        headers: bearerHeaders(apiKey, true),
+        body: {},
+      }
+    }
+    // Wan 3.0 仅支持异步提交
     return {
       method: 'POST',
       url: joinProviderUrl(baseUrl, '/api/v1', '/services/aigc/video-generation/video-synthesis'),
@@ -187,9 +215,10 @@ app.post('/', async (c) => {
 
   let resolvedApiKey = String(body.api_key || '').trim()
   if (!resolvedApiKey && body.reuse_key_from_config_id) {
+    // 同一网关的一把 Key 通吃多条服务线（如百炼）：仅当 donor 与新配置同源时才允许复用其 Key
     const [donor] = await db.select().from(schema.aiServiceConfigs)
       .where(eq(schema.aiServiceConfigs.id, Number(body.reuse_key_from_config_id)))
-    if (donor?.apiKey && isFiremuxBaseUrl(donor.baseUrl) && isFiremuxBaseUrl(body.base_url)) {
+    if (donor?.apiKey && sameOrigin(donor.baseUrl, body.base_url)) {
       resolvedApiKey = donor.apiKey
     }
   }
@@ -300,13 +329,6 @@ app.post('/test', async (c) => {
       response_preview: '',
     })
   }
-})
-
-// GET /ai-configs/firemux-pricing — 返回缓存/实时的 Firemux 模型价格表（供前端预估与单价提示）
-app.get('/firemux-pricing', async (c) => {
-  const baseUrl = c.req.query('base_url') || undefined
-  const snapshot = await getFiremuxPricingSnapshot(baseUrl)
-  return success(c, snapshot)
 })
 
 // GET /ai-configs/:id
