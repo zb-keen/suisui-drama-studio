@@ -206,3 +206,27 @@
 - 推送尝试两次（阶段 1 后、阶段 4 后），均按 snapshot-push 口径备清单（UTF-8 文本源码/配置/文档，排除 node_modules/data/.nuxt/dist 与全部二进制图片/图标；第二次清单 340 文件、3.39 MB），两次均返回 `403 Resource not accessible by integration`（卡在 POST git/trees）——连接器读权限通、GitHub 应用对本仓的写权限未通。按口径：失败不写同步记录、不重复重试。
 - 待主线修复 GitHub 应用对本仓的安装/Contents 写权限后，由协调者整树补推（本地 git 最新 `fc072e8` 对应树）并回读 list_commits 验账。二进制素材（docs 截图、图标、BUILD-evidence 截图等）无法经 push_files 文本快照通道，需另行通道处理，届时显名。
 - 本地提交链完整不受影响：b2efc39（基线）→ 3aa2437（阶段1）→ 69d98d1（阶段2）→ d8997c4（阶段3）→ 8de464a/6b9713e/fc072e8（阶段4）。
+
+---
+
+## 远程推送完成（整树补推，2026-12-10）
+
+- 写权限修复后整树补推完成：339 个 UTF-8 文本文件（源码/配置/文档，合计 3.39 MB）分 3 批经连接器 push_files 落上 zb-keen/suisui-drama-studio 的 main。远程提交链（新→旧）：`e1b769e`（batch 1，107 文件）→ `9675bc7`（batch 3，34 文件）→ `c5c02bc`（batch 2，198 文件）→ `744aa8b`（AGENTS.md 探针）→ `2ad8c37`（Initial commit）。main 顶端＝`e1b769e5f1e8dc590eeddaecd92f04c288dd87dd`。
+- 回读验账：list_commits 确认链完整；抽查 `backend/src/services/asset-versions.ts`、`docs/FEATURE-MAP.md`、`BUILD-LOG.md` 三件，远程 blob SHA 与本地 git hash-object 逐一相同，内容一致。
+- 同步记录已按 snapshot-push 口径写入工程同级文件 `suisui-drama-studio.muse-github-snapshot-sync.json`（3 条，含各批提交 SHA 与确切路径清单）。
+- **未推 1 个文本文件**：`.github/workflows/ci.yml`——含它的批次两次在 POST git/trees 被 403 挡下（`Resource not accessible by integration`），剔除该文件后同批其余 107 文件一次通过，定因＝GitHub 应用安装未授予 Workflows 权限。待给应用补 Workflows 权限后单独补推，或由用户经网页端上传。
+- **未推 52 个二进制文件**（push_files 文本快照通道不支持二进制，需另行通道）：BUILD-evidence/stage0-home.png；desktop/assets/icon.icns、icon.ico；docs/images 下 webp/png/jpg 7 件（firelumi-commercial 四语、tutorial-video-cover、wx-group、firelumi-commercial-zh-CN）；docs/screenshots 9 张（01–09）；donate.png、drama.png；frontend/app/assets/brand-logo.png、frontend/app/public/favicon.png 及 public/icons 的 dark/light 厂商图标 28 件。均为原项目自带素材/截图/图标，非本工程新产代码；后续如需入仓另议通道（git 直推或 Release 附件）。
+- 本地链对应关系不变：远程快照为文件级推送（不含本地 git 历史），本地提交链 b2efc39→…→5424efd 仍为本地正本记录。
+
+---
+
+## 脚手架换代：自创版撤除 → pstack 选择性引入（2026-12-10）
+
+用户定版两条：① agent 脚手架不要自创，直接用土豆姐（Lauren Tan / poteto）的 pstack 方法论；② 先评估、后引入，不整套无条件搬入。
+
+- **评估正本**：`docs/pstack-evaluation.md` —— 以本工程三条真实工作（维护/扩展施工、agent 驱动生产纪律、阶段验收方式）为基准，逐项判定 pstack 全集（poteto-mode + 22 playbooks、36 skills、24 principles、agents/automations/docs/assets）。判据从严：为大团队高频 PR 场景设计的（babysit、autopilot-stack/full、opening-a-pr、shipping、watch-pr 脚本）与 Cursor 环境专属的（setup-pstack、benny、harness）判不引入。
+- **引入结果**：poteto-mode 本体（含 16/22 playbooks、worker.md）+ 工作流 skills 17/36 + principles 22/24 + plugin.json/LICENSE，落 `.pstack/`，共 72 个上游文件，与上游（github.com/cursor/plugins `pstack/`，提交 `ea36ce9a157adb2d05bcf9b7aa757e5c4b259edc`，v0.15.51，MIT）逐字节一致（cmp 全量核对 72/72）；来源与版本记录见 `.pstack/VENDORED.md`。未引入部分未留在仓内。
+- **撤除的自创件**：`docs/rules-enforcement-map.md` 删除，降为映射说明 `docs/pstack-local-mapping.md`（只做 pstack ↔ 本项目落点映射，不再自成方法论）；`docs/corrections/` 的自创复盘回路撤除，改对接 pstack /correct（记录保留为其输入素材，3 条种子记录各加换代补记）；`AGENTS.md` 瘦身为项目红线薄层（6 条红线 + 双模式/四层等工程事实）+ 一句话 pstack 指针，删除自创的「规格→验收编译工序」「阶段验收三件套」「干活规矩」等方法论条文。
+- **文档同步**：`docs/FEATURE-MAP.md` 头注指针与 §8 脚手架行、`docs/ARCHITECTURE.md` §7、`.gitignore` 注释均已改指新落点；全仓活引用复查无死指针（BUILD-LOG 历史段落与 corrections 记录原文为留痕，不改）。
+- **业务代码零改动**：本批只动文档与 `.pstack/` 技能面。验收：后端 typecheck 通过、后端测试 110/110、前端测试 21/21（裁剪后复跑）。
+- 远程推送：沿既定口径只做本地 git 提交，未 push。

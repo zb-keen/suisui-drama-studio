@@ -132,3 +132,9 @@ completed --> [*]
 - **恢复只续不重生**：视频任务走 recoverVideoTask（凭 task_id/result_url 续），批量 item 已有 task_id 只续轮询，pipeline resume 靠完成性检查跳步——三处同一原则。
 - **配置缺失不崩**：生产 pipeline 启动先 checkProductionConfig，缺失以结构化原因落 run.status=failed(stage=preflight)。
 - **干跑范式**：执行器注入点三处一致（batch executor、pipeline executors、episode-summary summarizer、TTS adapter），干跑证据落 BUILD-evidence/stage*-dryrun.json 且 external_api_called=false。
+
+## 7. Agent 协作脚手架（非运行时，不在上图组件内）
+
+- **方法论**：仓内选择性 vendored 的 pstack（`.pstack/`，Lauren Tan / poteto，v0.15.51，MIT；来源与版本见 `.pstack/VENDORED.md`，逐项引入判定见 `docs/pstack-evaluation.md`），入口 `skills/poteto-mode`。保留件为上游原版、一字不改；本工程不自创方法论。
+- **项目薄层**：项目根 `AGENTS.md` 只承载本项目红线与工程事实，并指向 pstack；pstack 与本项目的对应关系在 `docs/pstack-local-mapping.md`（仅映射说明）。
+- **失败复盘**：走 pstack 的 /correct 机制；`docs/corrections/` 是其输入素材落点。

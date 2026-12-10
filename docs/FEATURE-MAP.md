@@ -1,7 +1,7 @@
 # 功能地图 FEATURE-MAP — 穗穗短剧工坊
 
 > **维护规矩（活文档）：随功能变更同步更新。** 新增/删除/改名任何页面、接口、服务面时，
-> 必须在同一提交内更新本文件对应行；验收时以本文件逐面核对（见 AGENTS.md「规格→验收编译」）。
+> 必须在同一提交内更新本文件对应行；验收时以本文件逐面核对（方法论见 `.pstack/` 的 pstack，入口 poteto-mode）。
 > 组织口径：面 × 入口 × 消费端（verify-product-surface）。状态列：✅ 已实现 / 🧪 干跑已验 / 🔌 需真实配置才可达。
 
 后端 API 前缀统一 `/api/v1`；前端为 Nuxt 单页工作台（`frontend/app/pages/index.vue`）+ 设置页（`settings.vue`）。
@@ -96,3 +96,12 @@
 | 应用设置 | GET/PUT /settings/{content-language,tours-seen,banned-words} | 设置项 | app_settings | ✅ | routes/settings.ts、services/app-settings.ts | 全局 |
 | 存储运维 | GET /storage、GET /storage/orphans、POST /storage/gc、GET/PUT /storage/relay、POST /storage/relay/test | — | 用量/孤儿清理/云中转配置 | ✅ | routes/storage.ts、services/storage-gc.ts、services/media-relay.ts | 运维 |
 | 服务端更新 | GET /server-update/state、POST /server-update/{check,apply} | — | 更新状态 | ✅ | routes/serverUpdate.ts、services/server-update.ts | 桌面版/运维 |
+
+## 8. Agent 协作面（非运行时）
+
+| 面 | 入口 | 输入 | 输出 | 状态 | 归属模块 | 消费端 |
+|---|---|---|---|---|---|---|
+| 方法论脚手架 | `.pstack/`（选择性 vendored pstack v0.15.51，入口 skills/poteto-mode） | 任务 | 按已引入的 pstack 技能/原则/剧本执行的严谨工作流 | ✅ | `.pstack/`（保留件与上游逐字节一致，见 `.pstack/VENDORED.md`；逐项判定见 `docs/pstack-evaluation.md`） | 接手本仓的 agent |
+| 项目专属薄层 | 项目根 `AGENTS.md` | — | 本项目红线 + 工程事实 + pstack 指针 | ✅ | AGENTS.md | 接手本仓的 agent |
+| 本地映射说明 | `docs/pstack-local-mapping.md` | — | pstack 件 ↔ 本项目落点、红线 ↔ 既有强制者对照 | ✅ | docs/pstack-local-mapping.md | agent、/correct |
+| 失败复盘素材 | `docs/corrections/` | 踩坑/纠正记录 | /correct 的归类与升格处置输入 | ✅ | docs/corrections/ | pstack /correct |

@@ -46,7 +46,7 @@ tmp/
 temp/
 .superpowers/
 /CLAUDE.md
-# /AGENTS.md 已取消忽略：本工程 AGENTS.md 为仓内 agent 协作规矩正本，必须入仓（见 docs/rules-enforcement-map.md）
+# /AGENTS.md 已取消忽略：本工程 AGENTS.md 为仓内项目专属薄层（红线+工程事实+pstack 指针），必须入仓（见 docs/pstack-local-mapping.md）
 
 # Agent workspace (skills/prompts 为策划模板保持跟踪，其余产出忽略)
 backend/workspace/*
