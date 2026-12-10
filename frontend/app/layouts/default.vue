@@ -37,7 +37,7 @@
         <LocaleSwitcher />
         <a
           class="github-link"
-          href="https://github.com/chatfire-AI/huobao-drama"
+          href="https://github.com/zb-keen/suisui-drama-studio"
           target="_blank"
           rel="noopener"
           aria-label="GitHub"

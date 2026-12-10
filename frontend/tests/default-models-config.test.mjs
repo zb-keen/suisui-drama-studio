@@ -23,11 +23,9 @@ function evalObjectLiteral(marker) {
 }
 
 function evalQuickConfigs() {
-  const start = settingsPage.indexOf('const huobaoQuickConfigs = computed(() => {')
-  assert.notEqual(start, -1, 'missing huobaoQuickConfigs')
-  const returnIdx = settingsPage.indexOf('return [', start)
-  assert.notEqual(returnIdx, -1, 'missing return array in huobaoQuickConfigs')
-  const openBracket = settingsPage.indexOf('[', returnIdx)
+  const start = settingsPage.indexOf('const bailianQuickConfigs = [')
+  assert.notEqual(start, -1, 'missing bailianQuickConfigs')
+  const openBracket = settingsPage.indexOf('[', start)
   let depth = 0
   for (let i = openBracket; i < settingsPage.length; i++) {
     const ch = settingsPage[i]
@@ -35,16 +33,19 @@ function evalQuickConfigs() {
     else if (ch === ']') {
       depth--
       if (depth === 0) {
-        const base = 'https://api.firemux.com'
-        return new Function('base', `return (${settingsPage.slice(openBracket, i + 1)})`)(base)
+        const BAILIAN_API_BASE = 'https://dashscope.aliyuncs.com'
+        const BAILIAN_COMPAT_BASE = 'https://dashscope.aliyuncs.com/compatible-mode'
+        return new Function('BAILIAN_API_BASE', 'BAILIAN_COMPAT_BASE',
+          `return (${settingsPage.slice(openBracket, i + 1)})`)(BAILIAN_API_BASE, BAILIAN_COMPAT_BASE)
       }
     }
   }
-  throw new Error('unterminated huobaoQuickConfigs array')
+  throw new Error('unterminated bailianQuickConfigs array')
 }
 
-test('Huobao quick config defaults match deepseek-flash, gpt-image-2.5-flare, MiniMax-H3', () => {
+test('Bailian quick config defaults: Qwen text, Wanx image, Wan 3.0 video, CosyVoice tts — all on DashScope', () => {
   const configs = evalQuickConfigs()
+  assert.equal(configs.length, 4)
 
   const topByType = (type) =>
     configs
@@ -53,18 +54,26 @@ test('Huobao quick config defaults match deepseek-flash, gpt-image-2.5-flare, Mi
 
   const topText = topByType('text')
   assert.equal(topText.provider, 'openai')
-  assert.equal(topText.model[0], 'deepseek-flash')
+  assert.equal(topText.model[0], 'qwen3-max')
+  assert.equal(topText.base_url, 'https://dashscope.aliyuncs.com/compatible-mode')
 
   const topImage = topByType('image')
-  assert.equal(topImage.provider, 'openai')
-  assert.equal(topImage.model[0], 'gpt-image-2.5-flare')
+  assert.equal(topImage.provider, 'aliyun')
+  assert.equal(topImage.model[0], 'wanx2.1-t2i-turbo')
+  assert.equal(topImage.base_url, 'https://dashscope.aliyuncs.com')
 
   const topVideo = topByType('video')
-  assert.equal(topVideo.provider, 'minimax')
-  assert.equal(topVideo.model[0], 'MiniMax-H3')
+  assert.equal(topVideo.provider, 'aliyun')
+  assert.equal(topVideo.model[0], 'wan3.0-video')
+  assert.equal(topVideo.base_url, 'https://dashscope.aliyuncs.com')
+
+  const topTts = topByType('tts')
+  assert.equal(topTts.provider, 'aliyun')
+  assert.equal(topTts.model[0], 'cosyvoice-v3-flash')
+  assert.equal(topTts.base_url, 'https://dashscope.aliyuncs.com')
 
   // Same order in array so the quick-catalog UI highlights the actual highest-priority default
-  for (const type of ['text', 'image', 'video']) {
+  for (const type of ['text', 'image', 'video', 'tts']) {
     const list = configs.filter((c) => c.service_type === type)
     assert.equal(list[0], topByType(type), `${type} quick configs should list highest-priority first`)
   }

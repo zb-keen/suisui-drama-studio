@@ -44,6 +44,7 @@
       />
       <!-- ========== MAIN CONTENT ========== -->
       <main class="main">
+      <GateDecisionPanel :drama-id="dramaId" :episode-id="epId" />
       <StageScriptPanel
         v-if="panel === 'script'"
         :script-step="scriptStep"
@@ -1038,9 +1039,6 @@
                       <div class="ws-gen-model-info" :title="t('episode.inspector.effective', { model: effectiveVideoModelLabel || t('episode.vid.defaultModel'), res: episodeResolutionShort, dur: effectiveVideoDuration })">
                         <span class="ws-gen-model-val mono">{{ effectiveVideoModelLabel || t('episode.vid.defaultModel') }} · {{ episodeResolutionShort }}</span>
                       </div>
-                      <span v-if="selectedVideoEstimate" class="nle-cost-tag mono" :title="selectedVideoEstimate.breakdown">
-                        ~{{ selectedVideoEstimate.label }}
-                      </span>
                     </div>
 
                     <div class="ws-gen-action-row">
@@ -1124,7 +1122,7 @@
         :active-count="genTaskActiveCount"
         :done-count="genTaskDoneCount"
         :failed-count="genTaskFailedCount"
-        :firemux-cost-summary="firemuxCostSummary"
+        :cost-summary="costSummary"
         @close="closeTaskDrawer"
         @refresh="loadGenTasks"
         @open-image="openImageViewer"
@@ -1169,7 +1167,6 @@
         :asset-create-type-label="assetCreateTypeLabel"
         :batch-video-confirm="batchVideoConfirm"
         :batch-video-total-duration="batchVideoTotalDuration"
-        :batch-video-estimate="batchVideoEstimate"
         :effective-video-model-label="effectiveVideoModelLabel"
         :episode-resolution-label="episodeResolutionLabel"
         :format-history-time="formatHistoryTime"
@@ -1362,12 +1359,12 @@ import {
 import { api, dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, propAPI, taskAPI, mergeAPI, aiConfigAPI, uploadAPI } from '~/composables/useApi'
 import { startTour, autoTour } from '~/composables/useTour'
 import { useAgent } from '~/composables/useAgent'
-import { useFiremuxPricing } from '~/composables/useFiremuxPricing'
 import { resolveTextModelSelection } from '~/utils/text-model-selection'
 import { toastError, mapError, parseErrorDetail, MODERATION_RE } from '~/composables/useToast'
 import LocaleSwitcher from '~/components/LocaleSwitcher.vue'
 import EpisodeSnapshotModal from '~/components/EpisodeSnapshotModal.vue'
 import StudioTopbar from '~/components/episode/StudioTopbar.vue'
+import GateDecisionPanel from '~/components/episode/GateDecisionPanel.vue'
 import StudioSidebar from '~/components/episode/StudioSidebar.vue'
 import StageScriptPanel from '~/components/episode/StageScriptPanel.vue'
 import StageExportPanel from '~/components/episode/StageExportPanel.vue'
@@ -1388,7 +1385,7 @@ const episodeNumber = Number(route.params.episodeNumber)
 const drama = ref(null), episode = ref(null), chars = ref([]), scenes = ref([]), propItems = ref([]), sbs = ref([]), mergeData = ref(null)
 // 工作台面板位置记忆（按剧集隔离）：仅页面刷新(reload)时恢复到上次所在步骤；
 // 从列表/详情页点击进入时始终默认「剧本」面板
-const PANEL_STORE_KEY = `huobao:workbench:panel:${dramaId}:${episodeNumber}`
+const PANEL_STORE_KEY = `suisui:workbench:panel:${dramaId}:${episodeNumber}`
 const isPageReload = (() => {
   try { return performance.getEntriesByType('navigation')[0]?.type === 'reload' } catch { return false }
 })()
@@ -1400,14 +1397,7 @@ const storedPanel = (() => {
 let panelRestored = !!storedPanel
 const panel = ref(['production', 'export'].includes(storedPanel?.panel) ? storedPanel.panel : 'script')
 const { running: rn, runningType: rt, stepLabel: agentStepLabel, abort: abortAgent, run: runAgent } = useAgent()
-const {
-  ensureFiremuxPricing,
-  isFiremuxConfig,
-  formatFiremuxUnitBadge,
-  formatCostPair,
-  estimateFiremuxVideoCost,
-} = useFiremuxPricing()
-const firemuxCostSummary = ref(null)
+const costSummary = ref(null)
 const burnSubtitlesOnMerge = ref(false)
 const snapshotModal = ref({ open: false, type: 'script' })
 function openSnapshots(type) {
@@ -1482,7 +1472,7 @@ watch([panel, scriptStep, prodTab], ([p, s, pt]) => {
   try { localStorage.setItem(PANEL_STORE_KEY, JSON.stringify({ panel: p, scriptStep: s, prodTab: pt })) } catch { /* 静默 */ }
 })
 // ===== 视频制作三栏宽度：拖拽调节 + 全局持久化（双击分隔条恢复默认） =====
-const VIDEO_COL_STORE_KEY = 'huobao:workbench:video-cols-v2'
+const VIDEO_COL_STORE_KEY = 'suisui:workbench:video-cols-v2'
 const VIDEO_COL_DEFAULTS = { left: 256, right: 320 }
 const VIDEO_COL_LIMITS = { left: [196, 420], right: [256, 520] }
 const assetCategoryFilter = ref('all')
@@ -1531,12 +1521,12 @@ const imageConfigs = ref([])
 const videoConfigs = ref([])
 const textConfigs = ref([])
 // 生成时可选模型：空串 = 跟随配置默认（models[0]）；选择持久化到 localStorage，刷新页面后保留
-const MODEL_STORE_KEYS = { chat: 'huobao:model:chat', image: 'huobao:model:image', video: 'huobao:model:video' }
+const MODEL_STORE_KEYS = { chat: 'suisui:model:chat', image: 'suisui:model:image', video: 'suisui:model:video' }
 function readStoredModel(key, legacyKey = '') {
   try { return localStorage.getItem(key) || (legacyKey && localStorage.getItem(legacyKey)) || '' } catch { return '' }
 }
 // 顶栏文本模型：适用于所有 Chat Agent 调用（改写/提取/拆镜/视频提示词/最终提示词），空串 = 跟随配置默认
-const chatModel = ref(readStoredModel(MODEL_STORE_KEYS.chat, 'huobao:model:rewrite'))
+const chatModel = ref(readStoredModel(MODEL_STORE_KEYS.chat, 'suisui:model:rewrite'))
 const imageModel = ref(readStoredModel(MODEL_STORE_KEYS.image))
 const videoModel = ref(readStoredModel(MODEL_STORE_KEYS.video))
 function persistModel(modelRef, key) {
@@ -1548,7 +1538,7 @@ persistModel(chatModel, MODEL_STORE_KEYS.chat)
 persistModel(imageModel, MODEL_STORE_KEYS.image)
 persistModel(videoModel, MODEL_STORE_KEYS.video)
 // 左侧菜单栏收起/展开：收起为窄图标栏给内容区让位，持久化到 localStorage
-const SIDEBAR_COLLAPSED_KEY = 'huobao:sidebar-collapsed'
+const SIDEBAR_COLLAPSED_KEY = 'suisui:sidebar-collapsed'
 const sidebarCollapsed = ref((() => {
   try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1' } catch { return false }
 })())
@@ -2415,7 +2405,7 @@ function collectModelOptions(cfgs) {
         provider: c.provider,
         configId: c.id,
         configName: c.name || c.provider,
-        priceBadge: isFiremuxConfig(c) ? formatFiremuxUnitBadge(m) : '',
+        priceBadge: '',
       })
     }
   }
@@ -2465,38 +2455,6 @@ const episodeResolutionShort = computed(() =>
 const effectiveVideoDuration = computed(() => Number(selectedSb.value?.duration || 10))
 const batchVideoTotalDuration = computed(() =>
   batchVideoConfirm.value.targets.reduce((sum, sb) => sum + (Number(sb.duration) || 5), 0))
-const selectedVideoEstimate = computed(() =>
-  estimateFiremuxVideoCost(selectedVideoConfig.value, effectiveVideoModelLabel.value, {
-    duration: effectiveVideoDuration.value,
-    resolution: episodeResolution.value,
-    aspectRatio: dramaAspectRatio.value,
-  }))
-function estimateTargetsCost(targets) {
-  if (!targets?.length || !isFiremuxConfig(selectedVideoConfig.value)) return null
-  let totalUsd = 0
-  let totalCny = 0
-  let matched = 0
-  for (const sb of targets) {
-    const est = estimateFiremuxVideoCost(selectedVideoConfig.value, effectiveVideoModelLabel.value, {
-      duration: Number(sb.duration) || 5,
-      resolution: episodeResolution.value,
-      aspectRatio: dramaAspectRatio.value,
-    })
-    if (est) {
-      totalUsd += est.usd
-      totalCny += est.cny
-      matched++
-    }
-  }
-  if (!matched) return null
-  return {
-    usd: totalUsd,
-    cny: totalCny,
-    label: formatCostPair(totalUsd, totalCny),
-    breakdown: `${matched} 镜合计`,
-  }
-}
-const batchVideoEstimate = computed(() => estimateTargetsCost(batchVideoConfirm.value.targets || []))
 const batchDockTargets = computed(() => {
   const pool = selectedVideoSbIds.value.length
     ? sbs.value.filter(s => selectedVideoSbIds.value.includes(s.id))
@@ -2569,7 +2527,7 @@ async function loadGenTasks() {
     const data = await taskAPI.listByEpisode(epId.value)
     genTasks.value = data?.tasks || []
     genMerges.value = data?.merges || []
-    firemuxCostSummary.value = data?.firemux_cost_summary || null
+    costSummary.value = data?.cost_summary || null
 
     // 生成中/失败状态只存在内存里,页面刷新后丢失;从 sys_task 记录按分镜恢复,
     // 否则已失败的镜头刷新后会退化成"待生成"
@@ -3725,12 +3683,12 @@ function onRefCardDragStart(e, slot) {
   const token = String(slot?.mentionValue || slot?.displayName || '').trim()
   if (!token || !e?.dataTransfer) return
   e.dataTransfer.effectAllowed = 'copy'
-  e.dataTransfer.setData('application/x-huobao-mention', `@${token}`)
+  e.dataTransfer.setData('application/x-suisui-mention', `@${token}`)
   e.dataTransfer.setData('text/plain', `@${token}`)
 }
 
 function onPromptDragOver(e) {
-  if (e?.dataTransfer?.types?.includes('application/x-huobao-mention')) {
+  if (e?.dataTransfer?.types?.includes('application/x-suisui-mention')) {
     isPromptDragOver.value = true
   }
 }
@@ -3743,7 +3701,7 @@ function onPromptDragLeave(e) {
 
 function onPromptDrop(e) {
   isPromptDragOver.value = false
-  const mention = e?.dataTransfer?.getData('application/x-huobao-mention')
+  const mention = e?.dataTransfer?.getData('application/x-suisui-mention')
   if (!mention) return
   promptTextareaRef.value?.insertToken(mention)
 }
@@ -4269,8 +4227,6 @@ async function loadConfigs() {
     imageConfigs.value = imgCfgs || []
     videoConfigs.value = vidCfgs || []
     textConfigs.value = txtCfgs || []
-    const firemuxCfg = [...(txtCfgs || []), ...(imgCfgs || []), ...(vidCfgs || [])].find(c => isFiremuxConfig(c))
-    if (firemuxCfg) void ensureFiremuxPricing(firemuxCfg.base_url)
   } catch (e) { console.error('Failed to load AI configs', e) }
 }
 

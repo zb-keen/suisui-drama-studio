@@ -1,7 +1,6 @@
 import { toast } from 'vue-sonner'
 import { api } from './useApi'
 import { toastError } from './useToast'
-import { formatCostPair } from './useFiremuxPricing'
 import { i18n } from './i18n'
 
 const STEP_LABELS: Record<string, Record<string, string>> = {
@@ -148,27 +147,18 @@ export function useAgent() {
       config_id: configId || undefined,
     }
     try {
-      let cost: any = null
       try {
-        const res = await runStream(type, payload, onProgressRefresh)
-        cost = res?.cost || null
+        await runStream(type, payload, onProgressRefresh)
       } catch (streamErr: any) {
         if (streamErr?.name === 'AbortError') return
         // 若流式端点在极个别代理环境不支持，平滑降级至传统 /chat
         if (/HTTP 404|ReadableStream/i.test(String(streamErr?.message || ''))) {
-          const res = await api.post<any>(`/agent/${type}/chat`, payload)
-          cost = res?.cost || null
+          await api.post<any>(`/agent/${type}/chat`, payload)
         } else {
           throw streamErr
         }
       }
-      if (cost && typeof cost.cost_usd === 'number' && cost.cost_usd > 0) {
-        const tok = cost.usage?.total_tokens
-        const tokText = tok ? `${(tok / 1000).toFixed(1)}K tok · ` : ''
-        toast.success(`${i18n.global.t('composables.agent.done')} · Firemux ${tokText}${formatCostPair(cost.cost_usd, cost.cost_cny, cost.exchange_rate)}`)
-      } else {
-        toast.success(i18n.global.t('composables.agent.done'))
-      }
+      toast.success(i18n.global.t('composables.agent.done'))
       onDone?.()
     } catch (err: any) {
       if (err?.name !== 'AbortError') toastError(err)

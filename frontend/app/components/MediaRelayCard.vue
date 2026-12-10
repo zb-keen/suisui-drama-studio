@@ -32,7 +32,7 @@
         </label>
         <label class="relay-field">
           <span>Bucket <b class="req">*</b></span>
-          <input v-model="form.bucket" class="input mono" placeholder="huobao-relay" />
+          <input v-model="form.bucket" class="input mono" placeholder="suisui-relay" />
         </label>
         <label class="relay-field">
           <span>{{ isZh ? '自定义公开域名（可选）' : 'Public Domain (Optional)' }}</span>
@@ -59,7 +59,7 @@
 
       <div class="relay-foot">
         <span class="relay-hint">
-          {{ isZh ? '建议为目标 Bucket 配置前缀 huobao-relay/ 1 天自动过期的生命周期规则，零存储负担。' : 'Tip: Set a 1-day lifecycle expiration rule on prefix huobao-relay/ in your bucket.' }}
+          {{ isZh ? '建议为目标 Bucket 配置前缀 suisui-relay/ 1 天自动过期的生命周期规则，零存储负担。' : 'Tip: Set a 1-day lifecycle expiration rule on prefix suisui-relay/ in your bucket.' }}
         </span>
         <div class="relay-actions">
           <button type="button" class="btn btn-sm" :disabled="testing || saving" @click="testConnection">

@@ -17,7 +17,7 @@
             type="password"
             class="input"
             autocomplete="current-password"
-            :placeholder="isZh ? '请输入 HUOBAO_ACCESS_TOKEN' : 'Access Token'"
+            :placeholder="isZh ? '请输入 SUISUI_ACCESS_TOKEN' : 'Access Token'"
             autofocus
           />
         </label>

@@ -104,41 +104,29 @@
             <p class="settings-desc">{{ t('settings.ai.desc') }}</p>
           </div>
 
-          <!-- Compact Firemux Quick Setup Card (Preset Matrix Collapsed by Default) -->
+          <!-- Bailian Quick Setup Card (Preset Matrix Collapsed by Default) -->
           <section class="card quick-card">
             <div class="quick-card-head">
               <div class="setup-title">{{ t('settings.ai.quickTitle') }}</div>
               <span class="tag tag-accent">{{ t('settings.ai.recommended') }}</span>
-              <a class="huobao-site-link ml-auto" :href="huobaoSiteUrl" target="_blank" rel="noopener noreferrer">
+              <a class="bailian-site-link ml-auto" :href="BAILIAN_CONSOLE_URL" target="_blank" rel="noopener noreferrer">
                 {{ t('settings.ai.getKey') }}
                 <ExternalLink :size="12" :stroke-width="1.8" />
               </a>
             </div>
-            <div class="huobao-quick-row">
-              <input v-model="huobaoApiKey" class="input" type="password" :placeholder="existingFiremuxDonor ? '留空将沿用现有 Firemux Key 同步模型，或输入新 Key 替换' : 'Huobao API Key'" />
-              <div class="lang-picker">
-                <button
-                  type="button"
-                  :class="['lang-option', { on: huobaoRegion === 'cn' }]"
-                  @click="selectHuobaoRegion('cn')"
-                >{{ t('settings.ai.regionCn') }}</button>
-                <button
-                  type="button"
-                  :class="['lang-option', { on: huobaoRegion === 'com' }]"
-                  @click="selectHuobaoRegion('com')"
-                >{{ t('settings.ai.regionCom') }}</button>
-              </div>
-              <button class="btn btn-primary" :disabled="huobaoSaving" @click="applyHuobaoQuickConfig">
-                <Loader2 v-if="huobaoSaving" :size="13" class="animate-spin" />
+            <div class="bailian-quick-row">
+              <input v-model="bailianApiKey" class="input" type="password" :placeholder="existingBailianDonor ? '留空将沿用现有百炼 Key 同步模型，或输入新 Key 替换' : '百炼 API Key（sk-…）'" />
+              <button class="btn btn-primary" :disabled="bailianSaving" @click="applyBailianQuickConfig">
+                <Loader2 v-if="bailianSaving" :size="13" class="animate-spin" />
                 <Sparkles v-else :size="13" />
-                {{ !huobaoApiKey.trim() && existingFiremuxDonor ? (locale.startsWith('zh') ? '同步最新模型' : 'Sync Latest Models') : t('settings.ai.applyQuick') }}
+                {{ !bailianApiKey.trim() && existingBailianDonor ? (locale.startsWith('zh') ? '同步最新模型' : 'Sync Latest Models') : t('settings.ai.applyQuick') }}
               </button>
             </div>
             <div class="quick-catalog-toggle-row">
               <span class="quick-catalog-summary">
                 {{ locale.startsWith('zh')
-                  ? `预置 ${huobaoQuickConfigs.length} 个通道 · 文本 / 图片 / 视频共 ${quickTotalModels} 个最新模型`
-                  : `${huobaoQuickConfigs.length} presets · ${quickTotalModels} models across Text / Image / Video` }}
+                  ? `预置 ${bailianQuickConfigs.length} 条百炼通道 · 文本 / 图片 / 视频 / 配音共 ${quickTotalModels} 个模型`
+                  : `${bailianQuickConfigs.length} Bailian presets · ${quickTotalModels} models across Text / Image / Video / Voice` }}
               </span>
               <button type="button" class="quick-catalog-toggle" @click="showQuickCatalog = !showQuickCatalog">
                 <span>{{ showQuickCatalog ? (locale.startsWith('zh') ? '收起预置清单' : 'Hide presets') : (locale.startsWith('zh') ? '查看预置清单' : 'View presets') }}</span>
@@ -148,7 +136,7 @@
             <div v-if="showQuickCatalog" class="hqm-grid">
               <div v-for="st in serviceTypes" :key="st.type" class="hqm-col">
                 <div class="hqm-col-title">{{ st.label }}</div>
-                <div v-for="(q, qi) in huobaoQuickConfigs.filter(x => x.service_type === st.type)" :key="q.name" class="hqm-group">
+                <div v-for="(q, qi) in bailianQuickConfigs.filter(x => x.service_type === st.type)" :key="q.name" class="hqm-group">
                   <div class="hqm-provider">
                     <img v-if="providerIconUrl(q.provider)" :src="providerIconUrl(q.provider)" class="hqm-provider-icon" alt="" />
                     <span>{{ q.provider }}</span>
@@ -156,7 +144,6 @@
                   <div class="hqm-chip-list">
                     <span v-for="(m, i) in q.model" :key="m" :class="['hqm-chip mono', { 'is-default': qi === 0 && i === 0 }]">
                       <span class="hqm-chip-name">{{ m }}</span>
-                      <span v-if="formatFiremuxUnitBadge(m)" class="hqm-chip-price">{{ formatFiremuxUnitBadge(m) }}</span>
                     </span>
                   </div>
                 </div>
@@ -219,7 +206,6 @@
                       <span class="config-name">{{ c.name || `${c.provider}-${c.service_type}` }}</span>
                       <span :class="['tag', (c.has_api_key || c.api_key) ? 'tag-success' : 'tag-error']">{{ (c.has_api_key || c.api_key) ? t('settings.ai.hasKey') : t('settings.ai.noKey') }}</span>
                       <span v-if="c.api_key_masked" class="tag mono">{{ c.api_key_masked }}</span>
-                      <span v-if="isFiremuxConfig(c)" class="tag tag-firemux">Firemux</span>
                       <span v-if="!c.is_active" class="tag">{{ t('settings.common.disabled') }}</span>
                     </div>
                     <div class="config-sub mono truncate">{{ c.base_url || t('settings.ai.noBaseUrl') }}</div>
@@ -784,12 +770,10 @@ import { useDesktopBridge } from '~/composables/useDesktopBridge'
 import { useMigrateState } from '~/composables/useMigrateState'
 import { useTheme } from '~/composables/useTheme'
 import { providerIconUrl } from '~/composables/useProviderIcon'
-import { useFiremuxPricing } from '~/composables/useFiremuxPricing'
 import { startTour, autoTour } from '~/composables/useTour'
 import { confirmUnifiedLanguage } from '~/composables/useUnifiedLanguage'
 
 const { t, locale } = useI18n()
-const { ensureFiremuxPricing, isFiremuxConfig, formatFiremuxUnitBadge } = useFiremuxPricing()
 
 const showBrandImage = ref(true)
 const tab = ref('ai')
@@ -808,16 +792,9 @@ const cfgDialog = ref(false)
 const cfgEditId = ref(null)
 const cfgTesting = ref(false)
 const cfgTestResult = ref(null)
-const huobaoApiKey = ref('')
-const huobaoSaving = ref(false)
-// 火宝节点选择：默认跟随界面语言（中文→国内 .cn，其他→国外 .com），加载已有配置时自动对齐当前节点；用户手动切换后生效
-const huobaoRegion = ref(locale.value?.startsWith('zh') ? 'cn' : 'com')
-const huobaoRegionTouched = ref(false)
-function selectHuobaoRegion(region) {
-  huobaoRegion.value = region
-  huobaoRegionTouched.value = true
-}
-const huobaoSiteUrl = computed(() => `https://api.firemux.${huobaoRegion.value}`)
+const bailianApiKey = ref('')
+const bailianSaving = ref(false)
+const BAILIAN_CONSOLE_URL = 'https://bailian.console.aliyun.com'
 const cfgForm = reactive({ name: '', provider: '', api_key: '', base_url: '', models: [], service_type: 'text', priority: 0, temperature: '' })
 // 模型标签编辑器：首位即默认模型；输入框支持回车添加、逗号/换行批量粘贴
 const modelInput = ref('')
@@ -845,6 +822,7 @@ const serviceTypes = computed(() => [
   { type: 'text', label: t('common.serviceType.text') },
   { type: 'image', label: t('common.serviceType.image') },
   { type: 'video', label: t('common.serviceType.video') },
+  { type: 'tts', label: t('common.serviceType.tts') },
 ])
 const providers = ['gemini', 'openai', 'anthropic', 'volcengine', 'minimax', 'aliyun']
 const providerSelectOptions = computed(() => providers.map(p => ({ label: p, value: p })))
@@ -852,6 +830,7 @@ const serviceMeta = computed(() => ({
   text: { label: t('common.serviceType.text'), desc: t('settings.ai.meta.text') },
   image: { label: t('common.serviceType.image'), desc: t('settings.ai.meta.image') },
   video: { label: t('common.serviceType.video'), desc: t('settings.ai.meta.video') },
+  tts: { label: t('common.serviceType.tts'), desc: t('settings.ai.meta.tts') },
 }))
 const providerPresets = {
   text: {
@@ -887,6 +866,11 @@ const providerPresets = {
       baseUrl: 'https://ark.cn-beijing.volces.com',
       models: ['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-0-flash-260915', 'doubao-seedream-5-0-260128'],
     },
+    aliyun: {
+      label: '百炼万相图像',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      models: ['wanx2.1-t2i-turbo', 'wanx2.1-t2i-plus', 'wan2.2-t2i-flash', 'wan2.2-t2i-plus'],
+    },
   },
   video: {
     minimax: {
@@ -905,27 +889,31 @@ const providerPresets = {
       models: ['wan3.0-video', 'wan3.0-video-prime'],
     },
   },
+  tts: {
+    aliyun: {
+      label: '百炼 CosyVoice',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      models: ['cosyvoice-v3-flash', 'cosyvoice-v3-plus', 'cosyvoice-v2'],
+    },
+  },
 }
-const huobaoQuickConfigs = computed(() => {
-  const base = huobaoSiteUrl.value
-  return [
-    { service_type: 'text', provider: 'openai', name: '火宝文本服务 · OpenAI', base_url: base, model: ['deepseek-flash', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro'], priority: 103 },
-    { service_type: 'text', provider: 'gemini', name: '火宝文本服务 · Gemini', base_url: base, model: ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview'], priority: 102 },
-    { service_type: 'text', provider: 'anthropic', name: '火宝文本服务 · Claude', base_url: base, model: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-opus-5', 'claude-sonnet-5', 'claude-fable-5-1'], priority: 101 },
-    { service_type: 'image', provider: 'openai', name: '火宝图片服务 · OpenAI', base_url: base, model: ['gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2'], priority: 100 },
-    { service_type: 'image', provider: 'gemini', name: '火宝图片服务 · Gemini', base_url: base, model: ['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'], priority: 99 },
-    { service_type: 'image', provider: 'volcengine', name: '火宝图片服务 · Seedream', base_url: `${base}/volcengine`, model: ['doubao-seedream-5-5-261028', 'doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-0-flash-260915', 'doubao-seedream-5-0-260128'], priority: 98 },
-    { service_type: 'video', provider: 'minimax', name: '火宝视频服务 · MiniMax', base_url: `${base}/minimax`, model: ['MiniMax-H3', 'MiniMax-H3-Max'], priority: 99 },
-    { service_type: 'video', provider: 'volcengine', name: '火宝视频服务 · Seedance', base_url: `${base}/volcengine`, model: ['doubao-seedance-2-5-flash-261115', 'doubao-seedance-2-5-260628', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-260128'], priority: 98 },
-    { service_type: 'video', provider: 'aliyun', name: '火宝视频服务 · Wan 3.0', base_url: `${base}/qwen`, model: ['wan3.0-video', 'wan3.0-video-prime'], priority: 97 },
-  ]
-})
-const existingFiremuxDonor = computed(() =>
-  cfgs.value.find(c => isFiremuxConfig(c) && (c.has_api_key || c.api_key)) || null
+// 百炼快捷配置：本项目全阿里系定版 —— 一把百炼 API Key 一键写入四线预设。
+// 文本走 DashScope OpenAI 兼容端点（provider=openai，运行时拼 /v1）；图片/视频/配音走
+// DashScope 经典端点 + aliyun 适配器。四线同源同 Key，只需 Key 本身，无需 WorkspaceId。
+const BAILIAN_API_BASE = 'https://dashscope.aliyuncs.com'
+const BAILIAN_COMPAT_BASE = 'https://dashscope.aliyuncs.com/compatible-mode'
+const bailianQuickConfigs = [
+  { service_type: 'text', provider: 'openai', name: '百炼文本服务 · 通义', base_url: BAILIAN_COMPAT_BASE, model: ['qwen3-max', 'qwen-plus', 'qwen-turbo', 'qwen3-235b-a22b'], priority: 103 },
+  { service_type: 'image', provider: 'aliyun', name: '百炼图片服务 · 万相', base_url: BAILIAN_API_BASE, model: ['wanx2.1-t2i-turbo', 'wanx2.1-t2i-plus', 'wan2.2-t2i-flash', 'wan2.2-t2i-plus'], priority: 102 },
+  { service_type: 'video', provider: 'aliyun', name: '百炼视频服务 · 万相', base_url: BAILIAN_API_BASE, model: ['wan3.0-video', 'wan3.0-video-prime'], priority: 101 },
+  { service_type: 'tts', provider: 'aliyun', name: '百炼配音服务 · CosyVoice', base_url: BAILIAN_API_BASE, model: ['cosyvoice-v3-flash', 'cosyvoice-v3-plus', 'cosyvoice-v2'], priority: 100 },
+]
+const existingBailianDonor = computed(() =>
+  cfgs.value.find(c => (c.provider === 'aliyun' || /dashscope\.aliyuncs\.com/i.test(c.base_url || '')) && (c.has_api_key || c.api_key)) || null
 )
 const showQuickCatalog = ref(false)
 const quickTotalModels = computed(() =>
-  huobaoQuickConfigs.value.reduce((sum, q) => sum + (q.model?.length || 0), 0)
+  bailianQuickConfigs.reduce((sum, q) => sum + (q.model?.length || 0), 0)
 )
 const aiTypeFilter = ref('all')
 const visibleServiceTypes = computed(() =>
@@ -944,15 +932,11 @@ function visibleModelsOf(c) {
   return list.slice(0, MODEL_FOLD_LIMIT)
 }
 function visibleModelItemsOf(c) {
-  const firemux = isFiremuxConfig(c)
-  return visibleModelsOf(c).map(name => ({
-    name,
-    badge: firemux ? formatFiremuxUnitBadge(name) : '',
-  }))
+  return visibleModelsOf(c).map(name => ({ name, badge: '' }))
 }
 
 const cfgsByType = computed(() => {
-  const grouped = { text: [], image: [], video: [] }
+  const grouped = { text: [], image: [], video: [], tts: [] }
   for (const c of cfgs.value) {
     if (grouped[c.service_type]) grouped[c.service_type].push(c)
   }
@@ -962,10 +946,11 @@ const activeCountByType = computed(() => ({
   text: cfgsByType.value.text.filter(c => c.is_active).length,
   image: cfgsByType.value.image.filter(c => c.is_active).length,
   video: cfgsByType.value.video.filter(c => c.is_active).length,
+  tts: cfgsByType.value.tts.filter(c => c.is_active).length,
 }))
 const defaultModelByType = computed(() => {
-  const out = { text: null, image: null, video: null }
-  for (const type of ['text', 'image', 'video']) {
+  const out = { text: null, image: null, video: null, tts: null }
+  for (const type of ['text', 'image', 'video', 'tts']) {
     let top = null
     for (const c of cfgsByType.value[type]) {
       if (!c.is_active) continue
@@ -997,11 +982,6 @@ function applyProviderPreset(type, provider) {
 async function loadCfgs() {
   try {
     cfgs.value = await aiConfigAPI.list()
-    if (!huobaoRegionTouched.value && existingFiremuxDonor.value?.base_url) {
-      const matched = existingFiremuxDonor.value.base_url.match(/^https?:\/\/api\.firemux\.(cn|com)/i)
-      if (matched) huobaoRegion.value = matched[1].toLowerCase()
-    }
-    void ensureFiremuxPricing(existingFiremuxDonor.value?.base_url || huobaoSiteUrl.value)
   } catch (e) { toastError(e) }
 }
 
@@ -1071,48 +1051,40 @@ async function delCfg(id) {
     delete deletingCfgIds[id]
   }
 }
-async function applyHuobaoQuickConfig() {
-  const apiKey = huobaoApiKey.value.trim()
-  const donor = existingFiremuxDonor.value
-  if (!apiKey && !donor) { toast.warning(t('settings.ai.apiKeyRequired')); return }
-  huobaoSaving.value = true
+async function applyBailianQuickConfig() {
+  const typedKey = bailianApiKey.value.trim()
+  const donor = existingBailianDonor.value
+  const donorKey = donor?.api_key || ''
+  const effectiveKey = typedKey || donorKey
+  if (!effectiveKey) {
+    toast.error(locale.value.startsWith('zh') ? '请先填写百炼 API Key，或先保存一条带 Key 的百炼配置' : 'Enter your Bailian API key first, or save a Bailian config with a key')
+    return
+  }
+  bailianSaving.value = true
   try {
-    // 始终以当前选中的国内(.cn)/国际(.com)节点为准（未手动切换时 loadCfgs 已自动对齐现有节点），
-    // 允许用户不重填 Key 也能把旧的 .com / .site / chatfire.site 配置一键切回国内 .cn 节点
-    const activeBase = huobaoSiteUrl.value
-    for (const preset of huobaoQuickConfigs.value) {
-      const targetBase = preset.base_url.replace(/^https?:\/\/api\.(?:firemux\.(?:cn|com|site)|chatfire\.site)/i, activeBase)
-      const existing = cfgs.value.find(c =>
-        c.name === preset.name
-        || (c.service_type === preset.service_type && c.provider === preset.provider && isFiremuxConfig(c))
-      )
+    let created = 0
+    let updated = 0
+    for (const preset of bailianQuickConfigs) {
+      // 百炼四线按名称或「同类型 + 同服务商 + DashScope 官方域名」对齐已有配置，避免重复建行
+      const existing = cfgs.value.find(c => c.name === preset.name)
+        || cfgs.value.find(c => c.service_type === preset.service_type && c.provider === preset.provider && /dashscope\.aliyuncs\.com/i.test(c.base_url || ''))
+      const payload = { ...preset, api_key: effectiveKey, is_active: true }
       if (existing) {
-        const mergedModels = [...new Set([...preset.model, ...(Array.isArray(existing.model) ? existing.model : [])])]
-        const payload = {
-          ...preset,
-          base_url: targetBase,
-          model: mergedModels,
-          ...(apiKey ? { api_key: apiKey } : {}),
-        }
         await aiConfigAPI.update(existing.id, payload)
+        updated++
       } else {
-        const payload = {
-          ...preset,
-          base_url: targetBase,
-          ...(apiKey ? { api_key: apiKey } : { reuse_key_from_config_id: donor?.id }),
-        }
         await aiConfigAPI.create(payload)
+        created++
       }
     }
-    toast.success(t('settings.ai.quickApplied'))
-    huobaoApiKey.value = ''
+    bailianApiKey.value = ''
     await loadCfgs()
-  } catch (e) {
-    toastError(e)
-  } finally {
-    huobaoSaving.value = false
-  }
+    toast.success(locale.value.startsWith('zh')
+      ? `百炼快捷配置已应用：新建 ${created} 条 · 更新 ${updated} 条（共 ${bailianQuickConfigs.length} 条）`
+      : `Bailian quick setup applied: ${created} created · ${updated} updated (${bailianQuickConfigs.length} total)`)
+  } catch (e) { toastError(e) } finally { bailianSaving.value = false }
 }
+
 function startAddCfg(t) {
   cfgEditId.value = null
   cfgTestResult.value = null
@@ -1824,7 +1796,7 @@ onBeforeUnmount(stopUsagePoll)
 .quick-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .setup-title { font-size: 15.5px; font-weight: 700; color: var(--text-0); }
 .setup-desc { font-size: 13px; color: var(--text-2); margin-bottom: 14px; }
-.huobao-site-link {
+.bailian-site-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1834,8 +1806,8 @@ onBeforeUnmount(stopUsagePoll)
   font-weight: 600;
   white-space: nowrap;
 }
-.huobao-site-link:hover { text-decoration: underline; }
-.huobao-quick-row {
+.bailian-site-link:hover { text-decoration: underline; }
+.bailian-quick-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 10px;
@@ -2102,11 +2074,6 @@ onBeforeUnmount(stopUsagePoll)
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-.tag-firemux {
-  background: rgba(255, 176, 118, 0.14);
-  color: #f59e0b;
-  border: 1px solid rgba(255, 176, 118, 0.28);
 }
 .provider-badge {
   width: 36px;
@@ -2396,7 +2363,7 @@ onBeforeUnmount(stopUsagePoll)
 @media (max-width: 860px) {
   .settings-layout { padding-top: 74px; }
   .settings-scroll { padding: 14px 18px 44px; }
-  .huobao-quick-row { grid-template-columns: 1fr; }
+  .bailian-quick-row { grid-template-columns: 1fr; }
   .skills-layout { flex-direction: column; padding: 10px 18px 36px; overflow-y: auto; }
   .skills-agent-list { width: 100%; flex-direction: row; overflow-x: auto; padding: 8px; border-radius: 999px; }
   .skills-agent-title { display: none; }

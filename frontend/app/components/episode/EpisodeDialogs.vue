@@ -120,10 +120,6 @@
         <div class="batch-video-row"><span>{{ t('episode.vid.confirmTotal') }}</span><strong>{{ t('episode.vid.confirmApprox', { n: batchVideoTotalDuration }) }}</strong></div>
         <div class="batch-video-row"><span>{{ t('episode.vid.confirmModel') }}</span><strong>{{ effectiveVideoModelLabel || t('episode.vid.defaultModel') }}</strong></div>
         <div class="batch-video-row"><span>{{ t('episode.vid.confirmResolution') }}</span><strong>{{ episodeResolutionLabel }}</strong></div>
-        <div v-if="batchVideoEstimate" class="batch-video-row">
-          <span>Firemux 预估费用</span>
-          <strong class="mono" style="color:var(--accent-text, var(--accent))">{{ batchVideoEstimate.label }}</strong>
-        </div>
         <p class="batch-video-note">{{ t('episode.vid.confirmNote') }}</p>
       </div>
       <footer class="dialog-foot">
@@ -149,7 +145,6 @@ const props = defineProps<{
   assetCreateTypeLabel: string
   batchVideoConfirm: { open: boolean; targets: any[] }
   batchVideoTotalDuration: number
-  batchVideoEstimate?: { usd: number; cny: number; label: string; breakdown: string } | null
   effectiveVideoModelLabel: string
   episodeResolutionLabel: string
   formatHistoryTime: (iso: string) => string

@@ -19,11 +19,11 @@
         <span class="video-task-metric is-done">{{ t('episode.vid.metricDone', { n: doneCount }) }}</span>
         <span class="video-task-metric is-failed">{{ t('episode.vid.metricFailed', { n: failedCount }) }}</span>
         <span
-          v-if="firemuxCostSummary && firemuxCostSummary.total_usd > 0"
+          v-if="costSummary && costSummary.total_usd > 0"
           class="video-task-metric is-cost mono"
-          :title="`Firemux (${firemuxCostSummary.task_count} tasks)`"
+          :title="`生成成本（${costSummary.task_count} 个任务）`"
         >
-          Firemux {{ formatCostPair(firemuxCostSummary.total_usd, firemuxCostSummary.total_cny) }}
+          成本 {{ formatCostPair(costSummary.total_usd, costSummary.total_cny) }}
         </span>
       </div>
       <div v-if="!rows.length" class="step-empty task-drawer-empty">
@@ -116,7 +116,7 @@
 import { ListTodo, Loader2, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { posterOf, thumbFallback, thumbOf } from '~/composables/useMedia'
-import { formatCostPair } from '~/composables/useFiremuxPricing'
+import { formatCostPair } from '~/composables/useCostFormat'
 import { parseErrorDetail } from '~/composables/useToast'
 
 defineProps<{
@@ -125,7 +125,7 @@ defineProps<{
   activeCount: number
   doneCount: number
   failedCount: number
-  firemuxCostSummary?: { total_usd: number; total_cny: number; image_usd: number; video_usd: number; task_count: number } | null
+  costSummary?: { total_usd: number; total_cny: number; image_usd: number; video_usd: number; task_count: number } | null
 }>()
 
 defineEmits<{

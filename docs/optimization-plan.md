@@ -1,4 +1,4 @@
-# 火宝短剧（Huobao Drama）全面优化方案与实施文档
+# 穗穗短剧工坊（Suisui Drama Studio）全面优化方案与实施文档
 
 > **说明**：本方案基于代码库（v4.0.12）的实际架构与源码细节制定，遵循**零破坏性演进、桌面端与服务端双模兼容、SQLite 幂等迁移**三项核心原则，可作为后续版本迭代的研发设计蓝图。
 
@@ -39,9 +39,9 @@ flowchart LR
 - 当前后端 `backend/src/index.ts` 所有 `/api/v1/*` 与 `/static/*` 完全公开。当用户部署在云服务器并配置 `PUBLIC_BASE_URL` 供上游视频模型拉取参考素材时，外部网络可直接读写数据库与本地文件。
 
 #### 技术方案
-1. **桌面端免感直通**：当检测到 `process.env.HUOBAO_DESKTOP === '1'` 时默认跳过口令校验（Electron 主进程仅绑定 `127.0.0.1` 随机端口）。
+1. **桌面端免感直通**：当检测到 `process.env.SUISUI_DESKTOP === '1'` 时默认跳过口令校验（Electron 主进程仅绑定 `127.0.0.1` 随机端口）。
 2. **服务端 Token / Cookie 鉴权**：
-   - 新增环境变量 `HUOBAO_ACCESS_TOKEN`（或在设置页「安全」面板配置哈希存储于 `app_settings` 表）。
+   - 新增环境变量 `SUISUI_ACCESS_TOKEN`（或在设置页「安全」面板配置哈希存储于 `app_settings` 表）。
    - 新增中间件 `backend/src/middleware/auth.ts`：
      - 白名单路径：`GET /api/v1/health`、`POST /api/v1/auth/login`、前端静态入口资源。
      - 登录成功后下发 `HttpOnly; SameSite=Lax` 的 Session Cookie，使前端原有的 `<img src="/static/...">` 与 `<video src="/static/...">` **无需改造代码即可自动携带凭证加载**。
@@ -136,7 +136,7 @@ sequenceDiagram
 ### 3.3 桌面端内网参考媒体中转适配器（解除 `PUBLIC_BASE_URL` 限制）
 
 - 新增 `backend/src/services/media-relay.ts`，在设置页「存储位置」增加可选的**「云端临时中转（S3 / OSS / COS / R2）」**配置项：
-  - 当本地运行未配置 `PUBLIC_BASE_URL` 且视频任务包含本地 `/static/` 参考音视频时，自动按文件 SHA-256 去重上传至用户配置的 S3 兼容桶（前缀 `huobao-relay/`，建议桶生命周期设为 1 天自动过期），签发 2 小时有效的预签名 GET URL 传给 Seedance / Wan 3.0，彻底打通桌面版全功能体验。
+  - 当本地运行未配置 `PUBLIC_BASE_URL` 且视频任务包含本地 `/static/` 参考音视频时，自动按文件 SHA-256 去重上传至用户配置的 S3 兼容桶（前缀 `suisui-relay/`，建议桶生命周期设为 1 天自动过期），签发 2 小时有效的预签名 GET URL 传给 Seedance / Wan 3.0，彻底打通桌面版全功能体验。
 
 ---
 
@@ -166,7 +166,7 @@ frontend/app/
 │   └── ProjectAssetLibrary.vue            # 项目级素材库筛选、预览与收藏
 ├── components/settings/
 │   ├── SettingsGeneralTab.vue             # 内容语言、改写屏蔽词、主题外观
-│   ├── SettingsAiServicesTab.vue          # 火宝快捷配置、厂商模板、模型优先级与连通性测试
+│   ├── SettingsAiServicesTab.vue          # 百炼快捷配置、厂商模板、模型优先级与连通性测试
 │   ├── SettingsStylePresetsTab.vue        # 全局画风预设管理
 │   ├── SettingsAgentsSkillsTab.vue        # Agent Prompt 与 SKILL.md 在线编辑器
 │   ├── SettingsStorageTab.vue             # 磁盘占用分析、跨盘迁移、孤立文件 GC、云中转配置
@@ -277,7 +277,7 @@ CREATE INDEX IF NOT EXISTS idx_episode_snapshots_lookup
 
 | 阶段 | 核心交付物 | 改动复杂度 | 兼容性与回滚策略 | 验收标准（DoD） |
 | :--- | :--- | :---: | :--- | :--- |
-| **P0 安全加固** | 访问口令中间件、API Key 脱敏、防 SSRF、上传流控 | 低～中 | 未设 `HUOBAO_ACCESS_TOKEN` 及桌面版行为 100% 保持现状 | 接口抓包无明文 `api_key`；探测 `127.0.0.1` 被拦截；超限文件被 `413` 瞬时拒绝 |
+| **P0 安全加固** | 访问口令中间件、API Key 脱敏、防 SSRF、上传流控 | 低～中 | 未设 `SUISUI_ACCESS_TOKEN` 及桌面版行为 100% 保持现状 | 接口抓包无明文 `api_key`；探测 `127.0.0.1` 被拦截；超限文件被 `413` 瞬时拒绝 |
 | **P1 流式与队列** | Agent SSE 端点、`task-queue.ts` 并发限流、提示词任务入库 | 中 | 保留原 `/agent/:type/chat` 端点；`sys_task` 仅扩展 `stage` 枚举值 | 拆解 20 镜分镜反代不超时且前端实时跳字；并发提交 20 任务按配额平稳排队无 `429` |
 | **P2 架构解耦** | `episode.vue` / `settings.vue` 模块化拆分、`packages/shared` + Zod | 中～高 | 纯代码结构重构，URL 路由与 DB 表结构零变更，可按单组件逐个提交回滚 | `episode.vue` 降至 `<500` 行；全量单测、`nuxt generate` 与桌面打包通过 |
 | **P3 后期深化** | FFmpeg 归一化、SRT/ASS 字幕、剪映草稿导出、版本快照、Storage GC | 中 | 新增 `episode_snapshots` 表幂等创建；FFmpeg 同规格片段自动走原快速通道 | 混用有无音轨/不同分辨率镜头拼接音画同步；剪映成功导入草稿包；GC 不误删 24h 内文件 |

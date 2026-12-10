@@ -9,7 +9,7 @@ const volcengineAdapter = readFileSync(new URL('../../backend/src/services/adapt
 test('video presets default to direct Seedance 2.0 generation', () => {
   const combined = `${settingsPage}\n${aiConfigRoute}\n${volcengineAdapter}`
   assert.doesNotMatch(combined, /doubao-seedance-1-5-pro-251215/)
-  assert.match(settingsPage, /Seedance 2\.0/)
+  assert.match(settingsPage, /Seedance 2\.5 \/ 2\.0/)
   assert.match(settingsPage, /doubao-seedance-2-0-260128/)
   assert.match(settingsPage, /doubao-seedance-2-0-fast-260128/)
   assert.match(settingsPage, /doubao-seedance-2-0-mini-260615/)
@@ -17,17 +17,16 @@ test('video presets default to direct Seedance 2.0 generation', () => {
 
 test('video presets use official provider endpoints', () => {
   const presetsStart = settingsPage.indexOf('const providerPresets = {')
-  const quickStart = settingsPage.indexOf('const huobaoQuickConfigs = [')
+  const quickStart = settingsPage.indexOf('const bailianQuickConfigs = [')
   const providerPresets = settingsPage.slice(presetsStart, quickStart)
-  assert.doesNotMatch(providerPresets, /api\.firemux\.com/)
   assert.match(settingsPage, /https:\/\/ark\.cn-beijing\.volces\.com/)
   assert.match(providerPresets, /https:\/\/\{WorkspaceId\}\.cn-beijing\.maas\.aliyuncs\.com/)
-  assert.doesNotMatch(settingsPage, /https:\/\/dashscope\.aliyuncs\.com/)
   assert.doesNotMatch(settingsPage, /https:\/\/api\.vidu\.com/)
 })
 
-test('Wan 3.0 quick preset targets the Qwen gateway namespace', () => {
-  const quickStart = settingsPage.indexOf('const huobaoQuickConfigs = [')
+test('Wan 3.0 quick preset targets the DashScope Bailian endpoint', () => {
+  const quickStart = settingsPage.indexOf('const bailianQuickConfigs = [')
   const quickConfigs = settingsPage.slice(quickStart)
-  assert.match(quickConfigs, /provider:\s*'aliyun'.*base_url:\s*'https:\/\/api\.firemux\.com\/qwen'.*wan3\.0-video-prime.*wan3\.0-video/s)
+  assert.match(settingsPage, /const BAILIAN_API_BASE = 'https:\/\/dashscope\.aliyuncs\.com'/)
+  assert.match(quickConfigs, /provider:\s*'aliyun'.*base_url:\s*BAILIAN_API_BASE.*wan3\.0-video.*wan3\.0-video-prime/s)
 })

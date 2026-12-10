@@ -168,7 +168,6 @@ export const aiConfigAPI = {
   update: (id: number, d: any) => api.put(`/ai-configs/${id}`, d),
   del: (id: number) => api.del(`/ai-configs/${id}`),
   test: (d: any) => api.post('/ai-configs/test', d),
-  firemuxPricing: (baseUrl?: string) => api.get(`/ai-configs/firemux-pricing${baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : ''}`),
 }
 
 // lang 缺省/为 zh 时读写基础版（不带 query，保持原请求形态）
@@ -216,6 +215,30 @@ export const settingsAPI = {
   setContentLanguage: (language: string) => api.put('/settings/content-language', { language }),
   bannedWords: () => api.get<{ words: { word: string; replace: string }[] }>('/settings/banned-words'),
   setBannedWords: (words: { word: string; replace?: string }[]) => api.put('/settings/banned-words', { words }),
+}
+
+// 阶段 5 · 人工审美门：待决断清单 / 待决断包 / 决断（与自动模式共用同一决断接口）
+export const gateAPI = {
+  list: (params?: { drama_id?: number; episode_id?: number; status?: string; gate_type?: string }) => {
+    const query = new URLSearchParams()
+    if (params?.drama_id) query.set('drama_id', String(params.drama_id))
+    if (params?.episode_id) query.set('episode_id', String(params.episode_id))
+    if (params?.status) query.set('status', params.status)
+    if (params?.gate_type) query.set('gate_type', params.gate_type)
+    return api.get<any[]>(`/gates${query.size ? `?${query.toString()}` : ''}`)
+  },
+  get: (id: number) => api.get(`/gates/${id}`),
+  open: (data: { gate_type: string; drama_id: number; episode_id?: number }) => api.post('/gates/open', data),
+  decide: (id: number, data: { decision: string; by?: string; notes?: string; selections?: any }) =>
+    api.post(`/gates/${id}/decide`, data),
+}
+
+// 阶段 4/5 · Pipeline 双驱动：决断后交回自动驾驶（门已决断时 resume 无需 approve）
+export const pipelineAPI = {
+  resume: (runId: number, data?: { approve?: boolean; by?: string }) =>
+    api.post(`/pipeline/runs/${runId}/resume`, data || {}),
+  pause: (runId: number, data?: { by?: string; takeover?: boolean }) =>
+    api.post(`/pipeline/runs/${runId}/pause`, data || {}),
 }
 
 // 服务器/Docker 部署的版本检查与更新（桌面版走 useDesktopBridge，不用此 API）

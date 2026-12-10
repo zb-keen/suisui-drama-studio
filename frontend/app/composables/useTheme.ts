@@ -1,6 +1,6 @@
 import { computed, readonly, ref, watch, type ComputedRef } from 'vue'
 
-export const THEME_STORAGE_KEY = 'huobao:gallery-theme'
+export const THEME_STORAGE_KEY = 'suisui:gallery-theme'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type ResolvedTheme = 'light' | 'dark'
