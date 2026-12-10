@@ -21,7 +21,7 @@ import { buildChannelKey, defaultConcurrencyLimit, isChannelTaskActive, schedule
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn, redactUrl } from '../utils/task-logger.js'
 import { registerAssetVersion } from './asset-versions.js'
 import { recordTaskCost } from './cost-ledger.js'
-import { ensureStoryboardPins, resolveStoryboardReferenceImages } from './asset-versions.js'
+import { ensureStoryboardPins, resolveStoryboardFrameImage, resolveStoryboardReferenceImages } from './asset-versions.js'
 import { preflightStoryboard, summarizePreflightFailures, type StoryboardPreflight } from './preflight.js'
 import { runAutoStoryboardQc } from './storyboard-qc.js'
 
@@ -265,9 +265,11 @@ export async function submitStoryboardVideo(params: SubmitStoryboardVideoParams)
     throw new PreflightFailedError(pre)
   }
   const { referenceImages } = await resolveStoryboardReferenceImages(storyboardId)
+  const lockedFrame = await resolveStoryboardFrameImage(storyboardId)
   return generateVideo({
     ...videoParams,
     storyboardId,
+    firstFrameUrl: videoParams.firstFrameUrl || lockedFrame || undefined,
     referenceImageUrls: referenceImages.length ? referenceImages : videoParams.referenceImageUrls,
   })
 }

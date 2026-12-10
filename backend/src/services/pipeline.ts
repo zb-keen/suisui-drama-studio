@@ -33,7 +33,7 @@ import {
 } from './aesthetic-gates.js'
 
 export const PIPELINE_STAGES = [
-  'rewrite', 'extract', 'assets', 'storyboards', 'video_prompts', 'video', 'tts', 'qc', 'merge', 'summary',
+  'rewrite', 'extract', 'assets', 'storyboards', 'storyboard_frames', 'video_prompts', 'video', 'tts', 'qc', 'merge', 'summary',
 ] as const
 export type PipelineStage = typeof PIPELINE_STAGES[number]
 
@@ -44,6 +44,7 @@ export interface PipelineExecutors {
   extract(episode: EpisodeRow): Promise<void>
   generateAssets(episode: EpisodeRow): Promise<void>
   breakStoryboards(episode: EpisodeRow): Promise<void>
+  generateStoryboardFrame?(sb: StoryboardRow, episode: EpisodeRow): Promise<void>
   videoPrompts(episode: EpisodeRow): Promise<void>
   generateStoryboardVideo(sb: StoryboardRow, episode: EpisodeRow): Promise<void>
   synthesizeTts(episode: EpisodeRow): Promise<void>
@@ -189,6 +190,10 @@ export async function isStepComplete(stage: PipelineStage, episode: EpisodeRow):
     }
     case 'storyboards':
       return (await episodeStoryboards(ep.id)).length > 0
+    case 'storyboard_frames': {
+      const sbs = await episodeStoryboards(ep.id)
+      return sbs.length > 0 && sbs.every(sb => Boolean(sb.firstFrameImage || sb.composedImage))
+    }
     case 'video_prompts': {
       const sbs = await episodeStoryboards(ep.id)
       return sbs.length > 0 && sbs.every(sb => Boolean(String(sb.videoPrompt || '').trim()))
@@ -351,6 +356,16 @@ async function executeStage(stage: PipelineStage, run: RunRow, episode: EpisodeR
     case 'extract': return executors.extract(episode)
     case 'assets': return executors.generateAssets(episode)
     case 'storyboards': return executors.breakStoryboards(episode)
+    case 'storyboard_frames': {
+      const sbs = await episodeStoryboards(episode.id)
+      for (const sb of sbs) {
+        if (sb.firstFrameImage || sb.composedImage) continue
+        if (executors.generateStoryboardFrame) {
+          await executors.generateStoryboardFrame(sb, episode)
+        }
+      }
+      return
+    }
     case 'video_prompts': return executors.videoPrompts(episode)
     case 'video': {
       const sbs = await episodeStoryboards(episode.id)

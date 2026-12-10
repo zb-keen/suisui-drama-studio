@@ -12,17 +12,18 @@ import { and, asc, desc, eq } from 'drizzle-orm'
 import { db, getInsertId, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
 
-export type AssetOwnerType = 'character' | 'styling' | 'scene'
+export type AssetOwnerType = 'character' | 'styling' | 'scene' | 'prop'
 
 /** 各 owner 的默认图槽位（定妆主图 / 造型件 / 场景主图） */
 export const DEFAULT_SLOT: Record<AssetOwnerType, string> = {
   character: 'main_portrait',
   styling: 'styling_portrait',
   scene: 'scene_main',
+  prop: 'prop_main',
 }
 
 /** pin 的 role 与解析顺序：场景图第一、角色/造型次之（与前端原组装顺序一致） */
-const ROLE_ORDER: Record<string, number> = { scene: 0, character: 1, styling: 1 }
+const ROLE_ORDER: Record<string, number> = { scene: 0, character: 1, styling: 1, prop: 2 }
 
 export interface RegisterVersionInput {
   ownerType: AssetOwnerType
@@ -36,8 +37,8 @@ export interface RegisterVersionInput {
 }
 
 function assertOwnerType(value: string): asserts value is AssetOwnerType {
-  if (value !== 'character' && value !== 'styling' && value !== 'scene') {
-    throw new Error(`owner_type 无效：${value}（须为 character/styling/scene）`)
+  if (value !== 'character' && value !== 'styling' && value !== 'scene' && value !== 'prop') {
+    throw new Error(`owner_type 无效：${value}（须为 character/styling/scene/prop）`)
   }
 }
 
@@ -207,6 +208,13 @@ export async function ensureStoryboardPins(storyboardId: number, explicitVersion
     const v = await getCurrentVersion('character', link.characterId)
     if (v) await insertPin(storyboardId, v, 'character')
   }
+  // 第 3 单：道具锚点同步入钉版
+  const propLinks = await db.select().from(schema.storyboardProps)
+    .where(eq(schema.storyboardProps.storyboardId, storyboardId))
+  for (const pl of propLinks) {
+    const v = await getCurrentVersion('prop', pl.propId)
+    if (v) await insertPin(storyboardId, v, 'prop')
+  }
   return getStoryboardPins(storyboardId)
 }
 
@@ -248,4 +256,14 @@ export async function resolveStoryboardReferenceImages(storyboardId: number): Pr
     if (path && !referenceImages.includes(path)) referenceImages.push(path)
   }
   return { pins, referenceImages }
+}
+
+/** 第 3 单：回读分镜已锁定的分镜图（优先 first_frame_image，其次 composed_image） */
+export async function resolveStoryboardFrameImage(storyboardId: number): Promise<string | null> {
+  const [sb] = await db.select({
+    firstFrameImage: schema.storyboards.firstFrameImage,
+    composedImage: schema.storyboards.composedImage,
+  }).from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId))
+  if (!sb) return null
+  return sb.firstFrameImage || sb.composedImage || null
 }

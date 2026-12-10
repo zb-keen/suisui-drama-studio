@@ -16,7 +16,7 @@ import { getSeriesBibleRow } from './series-bible.js'
 import { extractDialogueFromDescription } from './subtitle.js'
 
 export interface PreflightCheck {
-  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency'
+  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency' | 'storyboard_frame_locked'
   label: string
   passed: boolean
   details: string[]
@@ -36,7 +36,7 @@ export interface EpisodePreflight {
 }
 
 interface RefAsset {
-  ownerType: 'character' | 'styling' | 'scene'
+  ownerType: 'character' | 'styling' | 'scene' | 'prop'
   ownerId: number
   label: string
   imageUrl: string | null
@@ -61,6 +61,14 @@ async function collectRefAssets(sb: typeof schema.storyboards.$inferSelect): Pro
     }
     const [ch] = await db.select().from(schema.characters).where(eq(schema.characters.id, link.characterId))
     if (ch) refs.push({ ownerType: 'character', ownerId: ch.id, label: `角色「${ch.name}」`, imageUrl: ch.imageUrl, finalPrompt: ch.finalPrompt })
+  }
+  const propLinks = await db.select().from(schema.storyboardProps)
+    .where(eq(schema.storyboardProps.storyboardId, sb.id))
+  for (const pl of propLinks) {
+    const [prop] = await db.select().from(schema.props).where(eq(schema.props.id, pl.propId))
+    if (prop && !prop.deletedAt) {
+      refs.push({ ownerType: 'prop', ownerId: prop.id, label: `道具「${prop.name}」`, imageUrl: prop.imageUrl, finalPrompt: prop.finalPrompt })
+    }
   }
   return refs
 }
@@ -139,10 +147,20 @@ export async function preflightStoryboard(storyboardId: number, kind: 'image' | 
   }
   if (bibleOk) bibleDetails.push('分镜角色均在本剧资产表内，有台词角色均已定嗓')
 
+  // 4. 第 3 单：视频任务必须先有已锁定分镜图（first_frame_image 或 composed_image）
+  const framePath = sb.firstFrameImage || sb.composedImage || null
+  const frameOk = kind === 'image' ? true : Boolean(framePath)
+  const frameDetails = kind === 'image'
+    ? ['图片生成阶段跳过分镜图锁定要求']
+    : (framePath
+      ? [`分镜图已锁定：${framePath}`]
+      : ['分镜图尚未生成并锁定（first_frame_image / composed_image 为空），禁止跳过分镜图直接生视频'])
+
   const checks: PreflightCheck[] = [
-    { key: 'assets_ready', label: '资产齐备（有图且已钉版）', passed: assetsOk, details: assetDetails },
+    { key: 'assets_ready', label: '资产齐备（角色/场景/道具三锚有图且已钉版）', passed: assetsOk, details: assetDetails },
     { key: 'prompt_complete', label: '提示词完整（final_prompt / video_prompt 非空）', passed: promptOk, details: promptDetails },
     { key: 'bible_consistency', label: '圣经一致（圣经存在、角色在表内、有台词角色已定嗓）', passed: bibleOk, details: bibleDetails },
+    { key: 'storyboard_frame_locked', label: '分镜图已先行生成并锁定', passed: frameOk, details: frameDetails },
   ]
   return { storyboard_id: sb.id, passed: checks.every(ch => ch.passed), checks }
 }

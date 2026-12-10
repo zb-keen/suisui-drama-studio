@@ -94,6 +94,19 @@ export const productionExecutors: PipelineExecutors = {
     await runAgent('storyboard_breaker', episode, '请把本集剧本拆解为分镜并保存。')
   },
 
+  async generateStoryboardFrame(sb, episode) {
+    await ensureStoryboardPins(sb.id)
+    const { referenceImages } = await resolveStoryboardReferenceImages(sb.id)
+    const taskId = await generateImage({
+      storyboardId: sb.id,
+      dramaId: episode.dramaId,
+      prompt: sb.imagePrompt || sb.description || '',
+      frameType: 'first_frame',
+      referenceImages: referenceImages.length ? referenceImages : undefined,
+    })
+    await awaitSysTask(taskId)
+  },
+
   async videoPrompts(episode) {
     await startVideoPromptBatch(episode.id, episode.dramaId)
     const deadline = Date.now() + 15 * 60_000
