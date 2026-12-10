@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { and, desc, eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, badRequest } from '../utils/response.js'
-import { generateImage, generateVideo, submitStoryboardVideo, PreflightFailedError, recoverVideoTask } from '../services/generation.js'
+import { generateImage, generateVideo, submitStoryboardVideo, PreflightFailedError, recoverTask } from '../services/generation.js'
 import { safeTaskError } from '../services/video-download.js'
 import { getActiveConfig, getConfigById } from '../services/ai.js'
 import { getDramaStylePrompt } from '../services/style-preset.js'
@@ -15,7 +15,7 @@ const app = new Hono()
 
 app.post('/:id/recover', async c => {
   try {
-    await recoverVideoTask(Number(c.req.param('id')))
+    await recoverTask(Number(c.req.param('id')))
     return success(c, { id: Number(c.req.param('id')) })
   } catch (error) { return badRequest(c, safeTaskError(error)) }
 })
