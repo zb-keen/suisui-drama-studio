@@ -4,6 +4,15 @@ on:
   push:
     branches: [master, main]
   pull_request:
+    branches: [master, main, 'wo-*']
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MYSQL_AUTO_IMPORT: 'false'
+  SUISUI_MOCK_ONLY: 'true'
 
 jobs:
   verify:

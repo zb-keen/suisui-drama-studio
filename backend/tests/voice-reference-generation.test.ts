@@ -63,7 +63,7 @@ const char = (name: string, url: string | null = 'static/uploads/3.wav', dramaId
   return created
 }
 const shot = (...characters: { id: number }[]) => {
-  const sb = db.insert(schema.storyboards).values({ episodeId: episode.id, storyboardNumber: 1, videoPrompt: 'test video prompt', ...timestamps }).returning().get()
+  const sb = db.insert(schema.storyboards).values({ episodeId: episode.id, storyboardNumber: 1, firstFrameImage: 'static/uploads/3.wav', videoPrompt: 'test video prompt', ...timestamps }).returning().get()
   for (const c of characters) db.insert(schema.storyboardCharacters).values({ storyboardId: sb.id, characterId: c.id }).run()
   return sb.id
 }
@@ -126,7 +126,7 @@ test('saved suffix references remain compatible and do not attach the same voice
 test('Seedance and MiniMax submissions carry local voice bytes and correct role bindings without a public URL', async () => {
   const c = char('林小雨')
   for (const provider of ['volcengine', 'minimax']) {
-    const response = await submit(shot(c), '0-3秒：@图片1林小雨抬头，#林小雨轻声说：「早上好。」', { config_id: configs[provider] })
+    const response = await submit(shot(c), '0-3秒：@图片1林小雨抬头，#林小雨轻声说：「早上好。」', { config_id: configs[provider], generate_audio: true })
     assert.equal(response.status, 201, await response.clone().text())
     const { data } = await response.json()
     const task = await waitForSubmission(data.id)

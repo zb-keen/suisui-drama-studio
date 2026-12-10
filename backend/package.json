@@ -10,7 +10,7 @@
     "bundle": "node scripts/bundle.mjs",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts tests/package-lock-public-registry.test.mjs tests/official-provider-adapters.test.mjs tests/migrate-cross-volume.test.mjs tests/asset-extract-structure.test.mjs tests/episode-auto-config-structure.test.mjs tests/episode-delete-structure.test.mjs tests/video-prompt-batch-structure.test.mjs",
+    "test": "tsx --test tests/*.test.ts tests/*.test.mjs",
     "backfill-artwork": "tsx scripts/backfill-artwork.ts"
   },
   "keywords": [],

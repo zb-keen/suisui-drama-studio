@@ -33,7 +33,9 @@ await new Promise<void>(resolve => server.listen(0,'127.0.0.1',resolve))
 const base = `http://127.0.0.1:${(server.address() as any).port}`
 const ts = new Date().toISOString()
 const config = db.insert(schema.aiServiceConfigs).values({ serviceType:'video', provider:'minimax', name:'test', baseUrl:base, apiKey:'test-secret', model:'["MiniMax-H3"]', createdAt:ts, updatedAt:ts }).returning().get()
-const sb = db.insert(schema.storyboards).values({ episodeId:1,storyboardNumber:1,createdAt:ts,updatedAt:ts }).returning().get()
+const drama = db.insert(schema.dramas).values({ title:'恢复测试',createdAt:ts,updatedAt:ts }).returning().get()
+const episode = db.insert(schema.episodes).values({ dramaId:drama.id,episodeNumber:1,title:'EP1',createdAt:ts,updatedAt:ts }).returning().get()
+const sb = db.insert(schema.storyboards).values({ episodeId:episode.id,storyboardNumber:1,createdAt:ts,updatedAt:ts }).returning().get()
 const row = (id:number) => db.select().from(schema.sysTask).where(eq(schema.sysTask.id,id)).get()!
 async function waitFor(id:number, status:string) {
   const deadline=Date.now()+15000
