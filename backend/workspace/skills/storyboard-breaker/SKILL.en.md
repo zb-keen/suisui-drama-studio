@@ -9,7 +9,7 @@ description: Professional rules for storyboard breakdown — splitting a script 
 
 One storyboard = one **storyboard segment** = one video-generation task.
 
-- Each segment is **8-15 seconds** long and internally carries **2-4 sub-shots**
+- One storyboard = **one single shot = one locked static storyboard frame** (no internal sub-shot cuts); duration is driven by dialogue (2-5s if silent)
 - Cuts between sub-shots **are allowed**: change shot size, angle, or subject, joined with hard cuts
 - Sub-shots **never cross scenes**: a segment takes place in a single scene (`scene_id` is a segment-level binding)
 - Each sub-shot is 2-6 seconds, focused on one visual unit (one action, one reaction, one close-up)
