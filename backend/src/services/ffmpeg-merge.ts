@@ -33,6 +33,100 @@ export interface ClipStreamProbe {
 export interface MergeOptions {
   storyboardIds?: number[]
   burnSubtitles?: boolean
+  /** 第 6 单：全集色调基线滤镜（缺省按剧目风格自动推导） */
+  colorBaselineFilter?: string | null
+  /** 第 6 单：是否按分镜意图启用转场（缺省 true） */
+  enableIntentTransitions?: boolean
+}
+
+export interface TransitionSpec {
+  fromIndex: number
+  toIndex: number
+  kind: 'cut' | 'dissolve' | 'fadeblack'
+  durationSec: number
+}
+
+/** 第 6 单：按剧目风格推导全集统一色调基线滤镜 */
+export function resolveEpisodeColorBaselineFilter(style?: string | null, override?: string | null): string {
+  if (override !== undefined && override !== null && override.trim()) return override.trim()
+  const s = String(style || '')
+  if (/(悬疑|犯罪|冷色|暗黑|noir)/i.test(s)) {
+    return 'eq=contrast=1.05:saturation=0.94:gamma=0.98,colorbalance=rs=-0.01:gs=0.0:bs=0.02'
+  }
+  if (/(漫剧|国漫|动画|2d|3d|anime)/i.test(s)) {
+    return 'eq=contrast=1.04:saturation=1.06:gamma=1.0'
+  }
+  return 'eq=contrast=1.03:saturation=1.02:gamma=1.0,colorbalance=rs=0.01:gs=0.0:bs=-0.01'
+}
+
+/**
+ * 第 6 单：按分镜意图推导相邻镜头转场计划（硬切 / 叠化 / 黑场淡入淡出）。
+ * - 显式声明优先（黑屏/淡入淡出 → fadeblack；叠化/溶镜/dissolve → dissolve；硬切/快切 → cut）
+ * - 未显式声明时：同场景硬切，跨场景/跨时空默认 0.35s 叠化。
+ */
+export function resolveTransitionPlan(
+  shots: { sceneId?: number | null; location?: string | null; time?: string | null; movement?: string | null; description?: string | null; atmosphere?: string | null }[],
+): TransitionSpec[] {
+  const plan: TransitionSpec[] = []
+  for (let i = 0; i < shots.length - 1; i++) {
+    const cur = shots[i]
+    const next = shots[i + 1]
+    const intentText = `${cur.movement || ''} ${cur.description || ''} ${next.movement || ''} ${next.atmosphere || ''}`
+    if (/(黑屏|黑场|淡入淡出|fadeblack)/i.test(intentText)) {
+      plan.push({ fromIndex: i, toIndex: i + 1, kind: 'fadeblack', durationSec: 0.45 })
+    } else if (/(叠化|溶镜|dissolve|crossfade)/i.test(intentText)) {
+      plan.push({ fromIndex: i, toIndex: i + 1, kind: 'dissolve', durationSec: 0.4 })
+    } else if (/(硬切|快切|hard\s*cut)/i.test(intentText)) {
+      plan.push({ fromIndex: i, toIndex: i + 1, kind: 'cut', durationSec: 0 })
+    } else {
+      const sameScene = (cur.sceneId != null && next.sceneId != null && cur.sceneId === next.sceneId)
+        || (Boolean(cur.location) && cur.location === next.location && cur.time === next.time)
+      plan.push(sameScene
+        ? { fromIndex: i, toIndex: i + 1, kind: 'cut', durationSec: 0 }
+        : { fromIndex: i, toIndex: i + 1, kind: 'dissolve', durationSec: 0.35 })
+    }
+  }
+  return plan
+}
+
+/** 第 6 单：构建视频转场滤镜链（全硬切走 concat；含叠化/黑场走 xfade 链并精确累计 offset） */
+export function buildVideoTransitionFilterGraph(
+  probes: ClipStreamProbe[],
+  transitions: TransitionSpec[],
+): { filterParts: string[]; outputVideoLabel: string; hasTransitions: boolean } {
+  if (probes.length <= 1) {
+    return { filterParts: [], outputVideoLabel: probes.length === 1 ? 'v0' : 'vcat', hasTransitions: false }
+  }
+  const hasTransitions = transitions.some(t => t.kind !== 'cut' && t.durationSec > 0)
+  if (!hasTransitions) {
+    const inputs = probes.map((_, i) => `[v${i}]`).join('')
+    return {
+      filterParts: [`${inputs}concat=n=${probes.length}:v=1:a=0[vcat]`],
+      outputVideoLabel: 'vcat',
+      hasTransitions: false,
+    }
+  }
+  const filterParts: string[] = []
+  let prevLabel = 'v0'
+  let accDuration = Math.max(0.5, probes[0].durationSec)
+  for (let i = 0; i < probes.length - 1; i++) {
+    const tr = transitions[i] ?? { fromIndex: i, toIndex: i + 1, kind: 'cut' as const, durationSec: 0 }
+    const nextLabel = `v${i + 1}`
+    const outLabel = i === probes.length - 2 ? 'vcat' : `vx${i + 1}`
+    const nextDur = Math.max(0.5, probes[i + 1].durationSec)
+    if (tr.kind === 'cut' || tr.durationSec <= 0) {
+      filterParts.push(`[${prevLabel}][${nextLabel}]concat=n=2:v=1:a=0[${outLabel}]`)
+      accDuration += nextDur
+    } else {
+      const dur = Math.min(tr.durationSec, Math.max(0.1, accDuration * 0.4), Math.max(0.1, nextDur * 0.4))
+      const offset = Math.max(0, Number((accDuration - dur).toFixed(3)))
+      const xfadeKind = tr.kind === 'fadeblack' ? 'fadeblack' : 'fade'
+      filterParts.push(`[${prevLabel}][${nextLabel}]xfade=transition=${xfadeKind}:duration=${dur.toFixed(3)}:offset=${offset}[${outLabel}]`)
+      accDuration = accDuration + nextDur - dur
+    }
+    prevLabel = outLabel
+  }
+  return { filterParts, outputVideoLabel: 'vcat', hasTransitions: true }
 }
 
 export function probeClipStream(filePath: string, fallbackDuration = 5): Promise<ClipStreamProbe> {
@@ -178,7 +272,7 @@ export async function mergeEpisodeVideos(
   const opts: MergeOptions = Array.isArray(optionsOrIds)
     ? { storyboardIds: optionsOrIds }
     : (optionsOrIds || {})
-  const { storyboardIds, burnSubtitles = false } = opts
+  const { storyboardIds, burnSubtitles = false, colorBaselineFilter = null, enableIntentTransitions = true } = opts
 
   const [drama] = await db.select().from(schema.dramas).where(eq(schema.dramas.id, dramaId))
   const [episode] = await db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId))
@@ -244,6 +338,9 @@ export async function mergeEpisodeVideos(
   doMerge(mergeId, episodeId, clips, {
     aspectRatio: drama?.aspectRatio,
     resolution: episode?.resolution,
+    style: drama?.style,
+    colorBaselineFilter,
+    enableIntentTransitions,
     burnSubtitles,
     title: `${drama?.title || 'Drama'} EP${episode?.episodeNumber || episodeId}`,
   }).catch(async err => {
@@ -261,7 +358,7 @@ async function doMerge(
   mergeId: number,
   episodeId: number,
   clips: { sb: typeof schema.storyboards.$inferSelect; url: string }[],
-  meta: { aspectRatio?: string | null; resolution?: string | null; burnSubtitles: boolean; title: string },
+  meta: { aspectRatio?: string | null; resolution?: string | null; style?: string | null; colorBaselineFilter?: string | null; enableIntentTransitions?: boolean; burnSubtitles: boolean; title: string },
 ) {
   const tempDir = path.join(STORAGE_ROOT, 'temp')
   const outputDir = path.join(STORAGE_ROOT, 'merged')
@@ -280,7 +377,12 @@ async function doMerge(
       episodeId,
       clips.map((c, i) => ({ storyboardId: c.sb.id, durationSec: probes[i].durationSec })),
     ).catch(() => [])).filter(tr => fs.existsSync(toAbsPath(tr.audioPath)))
-    const useNormalized = needsNormalizedFilterGraph(probes, meta.burnSubtitles, ttsTracks.length > 0)
+    const transitions = meta.enableIntentTransitions !== false
+      ? resolveTransitionPlan(clips.map(c => c.sb))
+      : []
+    const colorBaseline = resolveEpisodeColorBaselineFilter(meta.style, meta.colorBaselineFilter)
+    const hasTransitions = transitions.some(t => t.kind !== 'cut' && t.durationSec > 0)
+    const useNormalized = needsNormalizedFilterGraph(probes, meta.burnSubtitles, ttsTracks.length > 0 || hasTransitions || Boolean(colorBaseline))
 
     if (!useNormalized) {
       // 快速通道：全片段同分辨率、同像素格式且均有音轨
@@ -315,9 +417,10 @@ async function doMerge(
       const concatInputs: string[] = []
 
       probes.forEach((p, idx) => {
+        const gradeSuffix = colorBaseline ? `,${colorBaseline}` : ''
         filterParts.push(
           `[${idx}:v]scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=decrease,` +
-          `pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v${idx}]`,
+          `pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p${gradeSuffix}[v${idx}]`,
         )
         if (ttsTracks.length === 0) {
           if (p.hasAudio) {
@@ -337,7 +440,15 @@ async function doMerge(
       })
 
       let finalVideoLabel = 'vcat'
-      if (ttsTracks.length > 0) {
+      if (hasTransitions) {
+        const vGraph = buildVideoTransitionFilterGraph(probes, transitions)
+        filterParts.push(...vGraph.filterParts)
+        finalVideoLabel = vGraph.outputVideoLabel
+        if (ttsTracks.length === 0) {
+          const aConcatInputs = probes.map((_, i) => `[a${i}]`).join('')
+          filterParts.push(`${aConcatInputs}concat=n=${probes.length}:v=0:a=1[acat]`)
+        }
+      } else if (ttsTracks.length > 0) {
         filterParts.push(`${concatInputs.join('')}concat=n=${probes.length}:v=1:a=0[vcat]`)
       } else {
         filterParts.push(`${concatInputs.join('')}concat=n=${probes.length}:v=1:a=1[vcat][acat]`)
