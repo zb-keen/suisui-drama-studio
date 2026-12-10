@@ -51,7 +51,36 @@ export function presentBible(row: BibleRow | null) {
     character_arcs: parseJson(row.characterArcs, null),
     relationships: parseJson(row.relationships, null),
     facts: parseJson(row.facts, []) as string[],
+    decision_log: parseJson(row.decisionLog, []) as BibleDecisionLogEntry[],
   }
+}
+
+/** 审美门决断日志条目（阶段 5）：谁、何时、哪道门、结论、意见——只追加 */
+export interface BibleDecisionLogEntry {
+  gate_id: number
+  gate_type: string
+  round: number
+  drama_id: number
+  episode_id: number | null
+  decision: string // approved | approved_with_notes | rejected
+  by: string
+  notes: string | null
+  at: string
+}
+
+/** 向圣经决断日志追加一条（审美门每次决断回写）；圣经不存在时先建空圣经承载 */
+export async function appendBibleDecisionLog(dramaId: number, entry: BibleDecisionLogEntry): Promise<BibleDecisionLogEntry[]> {
+  let row = await getSeriesBibleRow(dramaId)
+  if (!row) {
+    await upsertSeriesBible(dramaId, {})
+    row = await getSeriesBibleRow(dramaId)
+  }
+  const current = parseJson(row!.decisionLog, []) as BibleDecisionLogEntry[]
+  const merged = [...current, entry]
+  await db.update(schema.seriesBibles)
+    .set({ decisionLog: JSON.stringify(merged), updatedAt: now() })
+    .where(eq(schema.seriesBibles.id, row!.id))
+  return merged
 }
 
 export function presentSummary(row: SummaryRow | null) {

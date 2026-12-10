@@ -7,9 +7,9 @@ import http from 'node:http'
 import { eq } from 'drizzle-orm'
 
 // Isolated DB/storage; never read or modify user tasks/configurations.
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'huobao-image-writeback-'))
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-image-writeback-'))
 process.env.SQLITE_PATH = path.join(root, 'tasks.sqlite3')
-process.env.HUOBAO_DATA_DIR = root
+process.env.SUISUI_DATA_DIR = root
 process.env.STORAGE_PATH = path.join(root, 'static')
 process.env.MYSQL_AUTO_IMPORT = 'false'
 process.env.FFMPEG_BIN = '/usr/bin/false'

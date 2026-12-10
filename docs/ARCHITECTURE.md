@@ -16,11 +16,13 @@ R1["内容路由<br/>dramas/episodes/storyboards<br/>characters/scenes/props"]
 R2["生成路由 tasks / agent / merge"]
 R3["阶段1-3 路由<br/>assetVersions / bible / voices"]
 R4["阶段4 路由 stage4<br/>preflight / qc / batch / costs / pipeline"]
+R5["阶段5 路由 gates<br/>门列表/详情/开门/决断"]
 end
 subgraph Engine["引擎（服务层，驾驶员无关）"]
 GEN["generation.ts<br/>sys_task 状态机"]
 PF["preflight.ts 生成前校验"]
 QC["storyboard-qc.ts 自动质检"]
+GATES["aesthetic-gates.ts<br/>五道审美门 + 待决断包 + 决断"]
 PIPE["pipeline.ts 编排 runner<br/>+ pipeline-executors.ts"]
 BATCH["batch.ts 跨集批量队列"]
 COST["cost-ledger.ts 成本账本"]
@@ -31,7 +33,7 @@ MERGE["ffmpeg-merge.ts 拼接"]
 AGENTS["agents/ + mastra<br/>改写/拆解/提取/提示词"]
 end
 subgraph Data["数据"]
-DB[("SQLite（Drizzle）<br/>data/huobao.sqlite3")]
+DB[("SQLite（Drizzle）<br/>data/suisui.sqlite3")]
 FS[("static 文件<br/>images/videos/tts/merged")]
 CFG["ai_service_configs<br/>服务配置（Key 在此，用户自填）"]
 end
@@ -46,7 +48,10 @@ R2 --> AGENTS
 R2 --> MERGE
 R3 --> AV & BIBLE & TTS
 R4 --> PF & QC & BATCH & COST & PIPE
+R5 --> GATES
 PIPE --> GEN & PF & QC & TTS & MERGE & BIBLE & AGENTS
+PIPE --> GATES
+GATES --> BIBLE
 BATCH --> GEN & QC
 GEN --> COST
 GEN --> QC
@@ -83,14 +88,16 @@ QC -- "成功" --> LEDGER
 ```mermaid
 stateDiagram-v2
 [*] --> running: POST run / CLI（从第一个未完成步起）
-running --> awaiting_asset_approval: assets 完成，进入 storyboards 前
-awaiting_asset_approval --> running: resume approve（检查点1 资产定版）
+running --> awaiting_human: 审美门 G0/G2/G3 待决断
+awaiting_human --> running: 决断通过（决断接口或 resume approve）后交回
+running --> awaiting_asset_approval: assets 完成，进入 storyboards 前（= G1 视觉定版门）
+awaiting_asset_approval --> running: G1 决断通过（检查点1）
 running --> paused: POST pause（可 takeover）
 paused --> running: resume（重读状态，已完成步跳过）
-running --> needs_attention: 重抽超限（重试 N 次或预算）
-needs_attention --> running: resume（人工处理后交回）
-running --> awaiting_final_review: merge + summary 完成
-awaiting_final_review --> completed: resume approve（检查点2 成片终审）
+running --> needs_attention: 重抽超限（重试 N 次或预算）/ 审美门驳回
+needs_attention --> running: resume（人工处理/重做后交回；门驳回回原门前开新一轮）
+running --> awaiting_final_review: merge + summary 完成（= G4 成片终审门）
+awaiting_final_review --> completed: G4 决断通过（检查点2）
 running --> failed: 步骤抛错 / 配置 preflight 缺失
 failed --> running: resume（从当前步重入）
 completed --> [*]
@@ -98,6 +105,13 @@ completed --> [*]
 
 步骤链（stage）：`rewrite → extract → assets →→ storyboards → video_prompts → video → tts → qc（+自动重抽）→ merge → summary →→ completed`。
 每步执行前做幂等完成性检查（`isStepComplete` 重读 DB），执行后落 stage/log；pause 在步与步之间生效。
+
+审美门停车点（阶段 5，五道门均为 `aesthetic_gates` 一等状态，待决断包随开门生成）：
+G0 选题大纲（driveLoop 入口，剧级）→ G1 视觉定版（storyboards 步前）→ G3 分镜首验
+（第一集 video 步前；run 选项 `storyboardGateAllEpisodes` 可切每集必停）→ G2 定嗓
+（tts 步前，剧级）→ G4 成片终审（summary 后、completed 前）。决断只有三种
+（approved / approved_with_notes / rejected），落库并回写圣经决断日志；驳回置
+needs_attention，重做后 resume 在原门前开新一轮（round+1）重新呈报。
 
 ## 4. 双驾驶员与引擎解耦
 
@@ -120,11 +134,12 @@ completed --> [*]
 | ai_service_configs / ai_service_providers | 原版 | AI 服务配置与厂商目录（service_type 含 tts@阶段3） |
 | app_settings / style_presets / episode_snapshots | 原版 | 设置/风格/快照 |
 | asset_versions / storyboard_asset_pins | 1 | 资产逐版登记 / 分镜钉版 |
-| series_bibles / foreshadowings / episode_summaries | 2 | 全剧圣经 / 伏笔台账 / 每集摘要 |
+| series_bibles / foreshadowings / episode_summaries | 2 | 全剧圣经（+decision_log 决断日志，阶段 5）/ 伏笔台账 / 每集摘要 |
 | character_voices / storyboard_lines | 3 | 定嗓绑定 / 逐句台词音频 |
 | price_book / cost_ledger | 4 | 价格表 / 成本账本（sys_task_id 唯一，失败入账） |
 | batch_jobs / batch_items | 4 | 跨集批量队列与逐镜明细 |
 | pipeline_runs | 4 | 编排运行（stage/status/mode/paused/paused_by/checkpoints/options/log） |
+| aesthetic_gates | 5 | 人工审美门（gate_type/round/status/packet/决断人/意见/selections；待决断与决断记录） |
 
 ## 6. 关键纪律在架构中的落点
 
@@ -132,6 +147,8 @@ completed --> [*]
 - **恢复只续不重生**：视频任务走 recoverVideoTask（凭 task_id/result_url 续），批量 item 已有 task_id 只续轮询，pipeline resume 靠完成性检查跳步——三处同一原则。
 - **配置缺失不崩**：生产 pipeline 启动先 checkProductionConfig，缺失以结构化原因落 run.status=failed(stage=preflight)。
 - **干跑范式**：执行器注入点三处一致（batch executor、pipeline executors、episode-summary summarizer、TTS adapter），干跑证据落 BUILD-evidence/stage*-dryrun.json 且 external_api_called=false。
+- **审美门不许自动放行**（阶段 5）：五道门的放行只认决断记录——决断接口（decideGate）或 resume approve（二者落同一份记录）；未决断时 resume 直接抛错。G2 的决断带 selections 落定嗓并锁定，是「决断即生效」而非只记账；G2 另有材料捷径：全剧角色定嗓均已人工锁定视为已决断（锁定本身即人的决断）。
+- **模型口径（品牌清扫轮）**：默认全阿里系——设置页「百炼快捷配置」一把百炼 Key 写四线（文本=通义兼容端点、图片=`adapters/aliyun-image.ts`、视频=`adapters/aliyun-wan-video.ts`、配音=`adapters/aliyun-cosyvoice-tts.ts`）。上游聚合网关的定价子系统已整体移除：成本一律由 cost-ledger 自有价格表核算，任务/Agent 不再回写网关估价。HTTP 客户端只做同址退避重试（发包前错误才重试，防重复扣费），不再跨域名切换。应用更新源统一为本项目 GitHub 仓库 Releases（后端 server-update 与桌面 updater 同口径）。
 
 ## 7. Agent 协作脚手架（非运行时，不在上图组件内）
 

@@ -21,11 +21,9 @@ test('backend provider registry does not expose ChatFire as a model provider', (
   assert.doesNotMatch(registry, /chatfire/i)
   assert.doesNotMatch(ai, /chatfire/i)
   assert.doesNotMatch(ai, /openrouter/i)
-  assert.doesNotMatch(aiConfigRoute, /api\.firemux\.com/i)
   assert.doesNotMatch(aiConfigRoute, /provider:\s*'chatfire'/i)
   assert.doesNotMatch(aiConfigRoute, /openrouter/i)
-  assert.doesNotMatch(aiConfigRoute, /\/huobao-preset/)
-  assert.doesNotMatch(useApi, /huobaoPreset/)
+  assert.doesNotMatch(aiConfigRoute, /\/[a-z]+-preset/)
 })
 
 test('text agents use the official Gemini provider for gemini configs', () => {
@@ -57,7 +55,8 @@ test('backend rejects unsupported providers at DB and route boundaries', () => {
 
   assert.match(ai, /officialProviders/)
   assert.match(ai, /text:\s*\[\s*'openai',\s*'gemini',\s*'anthropic',\s*'volcengine'\s*\]/)
-  assert.match(ai, /image:\s*\[\s*'openai',\s*'gemini',\s*'volcengine'\s*\]/)
+  assert.match(ai, /image:\s*\[\s*'openai',\s*'gemini',\s*'volcengine',\s*'aliyun'\s*\]/)
+  assert.match(ai, /tts:\s*\[\s*'dryrun',\s*'aliyun'\s*\]/)
   assert.match(ai, /video:\s*\[\s*'volcengine',\s*'minimax',\s*'aliyun'\s*\]/)
   assert.doesNotMatch(ai, /'deepseek'/)
   assert.doesNotMatch(ai, /'ali'/)

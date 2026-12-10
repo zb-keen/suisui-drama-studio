@@ -10,9 +10,9 @@ import { eq } from 'drizzle-orm'
 import { initSqliteSchema } from '../src/db/sqlite-schema.ts'
 import { requestLogger } from '../src/middleware/logger.ts'
 
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'huobao-character-voice-'))
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-character-voice-'))
 process.env.SQLITE_PATH = path.join(root, 'test.sqlite3')
-process.env.HUOBAO_DATA_DIR = root
+process.env.SUISUI_DATA_DIR = root
 process.env.STORAGE_PATH = path.join(root, 'static')
 process.env.MYSQL_AUTO_IMPORT = 'false'
 const { db, schema } = await import('../src/db/index.ts')

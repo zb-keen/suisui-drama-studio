@@ -23,10 +23,10 @@ const allTrackedTaskIds = new Set<number>()
 
 export function defaultConcurrencyLimit(serviceType: 'image' | 'video'): number {
   if (serviceType === 'image') {
-    const envVal = Number(process.env.HUOBAO_IMAGE_CONCURRENCY)
+    const envVal = Number(process.env.SUISUI_IMAGE_CONCURRENCY)
     return Number.isInteger(envVal) && envVal >= 1 && envVal <= 50 ? envVal : 4
   }
-  const envVal = Number(process.env.HUOBAO_VIDEO_CONCURRENCY)
+  const envVal = Number(process.env.SUISUI_VIDEO_CONCURRENCY)
   return Number.isInteger(envVal) && envVal >= 1 && envVal <= 20 ? envVal : 2
 }
 

@@ -6,7 +6,7 @@
  * 2. 将 headersTimeout / bodyTimeout 提升至 600s，匹配高画质生图/长推理请求；
  * 3. 缩短空闲 keep-alive 时长，降低复用 Nginx 半关闭连接触发 UND_ERR_SOCKET 的概率；
  * 4. 检测到 HTTP_PROXY / HTTPS_PROXY 环境变量时自动启用 EnvHttpProxyAgent；
- * 5. 提供严格的「发包前建连错误」判定与 Firemux .com <-> .cn 自动节点容灾切换。
+ * 5. 提供严格的「发包前建连错误」判定，仅对此类错误做同址退避重试。
  */
 import { Agent, EnvHttpProxyAgent, setGlobalDispatcher, type Dispatcher } from 'undici'
 
@@ -18,7 +18,7 @@ const DEFAULT_KEEP_ALIVE_MAX_TIMEOUT_MS = 15_000
 
 /**
  * 100% 发生在 HTTP 请求体发往服务端之前的建连/解析错误码。
- * 仅此类错误允许自动重试或切换 Firemux 节点，杜绝对已送达服务端的生图/视频请求重复扣费。
+ * 仅此类错误允许自动重试，杜绝对已送达服务端的生图/视频请求重复扣费。
  */
 const PRE_REQUEST_CONNECT_ERROR_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
@@ -58,9 +58,9 @@ export function configureGlobalHttpDispatcher(
   env: NodeJS.ProcessEnv = process.env,
   force = false,
 ): GlobalHttpConfigResult {
-  const connectTimeoutMs = parsePositiveInt(env.HUOBAO_CONNECT_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS)
-  const headersTimeoutMs = parsePositiveInt(env.HUOBAO_HEADERS_TIMEOUT_MS, DEFAULT_HEADERS_TIMEOUT_MS)
-  const bodyTimeoutMs = parsePositiveInt(env.HUOBAO_BODY_TIMEOUT_MS, DEFAULT_BODY_TIMEOUT_MS)
+  const connectTimeoutMs = parsePositiveInt(env.SUISUI_CONNECT_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS)
+  const headersTimeoutMs = parsePositiveInt(env.SUISUI_HEADERS_TIMEOUT_MS, DEFAULT_HEADERS_TIMEOUT_MS)
+  const bodyTimeoutMs = parsePositiveInt(env.SUISUI_BODY_TIMEOUT_MS, DEFAULT_BODY_TIMEOUT_MS)
   const httpProxy = (env.HTTP_PROXY || env.http_proxy || '').trim()
   const httpsProxy = (env.HTTPS_PROXY || env.https_proxy || '').trim()
   const noProxy = (env.NO_PROXY || env.no_proxy || '').trim()
@@ -127,7 +127,7 @@ export function extractNetworkErrorCodes(error: unknown): string[] {
 
 /**
  * 判断异常是否属于「明确发生在 HTTP 发包之前的建连/DNS 失败」。
- * 仅对这类错误执行自动重试或 Firemux 节点容灾，避免重复计费。
+ * 仅对这类错误执行自动重试，避免重复计费。
  */
 export function isPreRequestConnectError(error: unknown): boolean {
   const codes = extractNetworkErrorCodes(error)
@@ -139,37 +139,11 @@ export function isPreRequestConnectError(error: unknown): boolean {
   return codes.some(c => PRE_REQUEST_CONNECT_ERROR_CODES.has(c) || PRE_REQUEST_CONNECT_ERROR_NAMES.has(c))
 }
 
-/**
- * Firemux 节点容灾切换：
- * - 国际/旧域名（api.firemux.com / api.firemux.site / api.chatfire.site）建连失败 → 切国内广州节点 api.firemux.cn
- * - 国内节点（api.firemux.cn）建连失败 → 切国际香港节点 api.firemux.com
- * - 非 Firemux 地址返回 null（仅原地址重试）
- */
-export function swapFiremuxOrigin(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl)
-    const host = parsed.hostname.toLowerCase()
-    if (host === 'api.firemux.com' || host === 'api.firemux.site' || host === 'api.chatfire.site') {
-      parsed.hostname = 'api.firemux.cn'
-      return parsed.toString()
-    }
-    if (host === 'api.firemux.cn') {
-      parsed.hostname = 'api.firemux.com'
-      return parsed.toString()
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 export interface ConnectRetryOptions {
   /** 最大建连重试次数（不含首次），默认 2（共最多尝试 3 次） */
   maxRetries?: number
   /** 每次重试等待毫秒数组，默认 [800, 2500] */
   backoffMs?: number[]
-  /** 是否在 Firemux 节点间自动容灾切换（.com <-> .cn），默认 true */
-  allowFiremuxFailover?: boolean
   /** 可注入 fetch 实现（供单测使用） */
   fetchImpl?: typeof fetch
   /** 重试日志回调 */
@@ -177,7 +151,7 @@ export interface ConnectRetryOptions {
 }
 
 /**
- * 发起单次 HTTP 请求，仅在「发包前建连失败」时执行退避重试及 Firemux 节点自动容灾。
+ * 发起单次 HTTP 请求，仅在「发包前建连失败」时对同一地址执行退避重试。
  */
 export async function fetchWithConnectRetry(
   url: string,
@@ -186,35 +160,22 @@ export async function fetchWithConnectRetry(
 ): Promise<Response> {
   const maxRetries = options.maxRetries ?? 2
   const backoffMs = options.backoffMs ?? [800, 2500]
-  const allowFailover = options.allowFiremuxFailover ?? true
   const doFetch = options.fetchImpl ?? fetch
-
-  let currentUrl = url
-  let swapped = false
 
   for (let attempt = 0; ; attempt++) {
     try {
-      return await doFetch(currentUrl, init)
+      return await doFetch(url, init)
     } catch (err) {
       if (attempt >= maxRetries || !isPreRequestConnectError(err)) {
         throw err
-      }
-      let failover = false
-      if (allowFailover && !swapped) {
-        const alternate = swapFiremuxOrigin(currentUrl)
-        if (alternate) {
-          currentUrl = alternate
-          swapped = true
-          failover = true
-        }
       }
       const delayMs = backoffMs[attempt] ?? backoffMs[backoffMs.length - 1] ?? 2000
       options.onRetry?.({
         attempt: attempt + 1,
         delayMs,
         codes: extractNetworkErrorCodes(err),
-        failover,
-        nextUrl: currentUrl,
+        failover: false,
+        nextUrl: url,
       })
       if (delayMs > 0) {
         await new Promise(resolve => setTimeout(resolve, delayMs))

@@ -5,9 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'huobao-relay-'))
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-relay-'))
 process.env.SQLITE_PATH = path.join(root, 'relay.sqlite3')
-process.env.HUOBAO_DATA_DIR = root
+process.env.SUISUI_DATA_DIR = root
 process.env.STORAGE_PATH = path.join(root, 'static')
 process.env.MYSQL_AUTO_IMPORT = 'false'
 delete process.env.PUBLIC_BASE_URL
@@ -62,8 +62,8 @@ test('buildS3ObjectUrl uses virtual-hosted style for OSS/COS and path-style for 
     accessKeyId: 'ak',
     secretAccessKey: 'sk',
     publicBaseUrl: '',
-  }, 'huobao-relay/abc.mp4')
-  assert.equal(ossUrl.toString(), 'https://my-drama.oss-cn-hangzhou.aliyuncs.com/huobao-relay/abc.mp4')
+  }, 'suisui-relay/abc.mp4')
+  assert.equal(ossUrl.toString(), 'https://my-drama.oss-cn-hangzhou.aliyuncs.com/suisui-relay/abc.mp4')
 
   const r2Url = buildS3ObjectUrl({
     enabled: true,
@@ -73,8 +73,8 @@ test('buildS3ObjectUrl uses virtual-hosted style for OSS/COS and path-style for 
     accessKeyId: 'ak',
     secretAccessKey: 'sk',
     publicBaseUrl: '',
-  }, 'huobao-relay/abc.mp4')
-  assert.equal(r2Url.toString(), 'https://acc123.r2.cloudflarestorage.com/my-drama/huobao-relay/abc.mp4')
+  }, 'suisui-relay/abc.mp4')
+  assert.equal(r2Url.toString(), 'https://acc123.r2.cloudflarestorage.com/my-drama/suisui-relay/abc.mp4')
 })
 
 test('S3 SigV4 relay config redacts secret, passes probe, deduplicates uploads, and unlocks Aliyun Wan local audio', async () => {

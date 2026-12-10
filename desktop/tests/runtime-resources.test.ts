@@ -21,14 +21,14 @@ function makeResources(root: string): string {
 }
 
 test('ASCII detection only accepts paths safe for native runtime loading', () => {
-  assert.equal(isAsciiPath('C:\\Program Files\\HuobaoDrama'), true)
-  assert.equal(isAsciiPath('C:\\用户\\HuobaoDrama'), false)
-  assert.equal(isAsciiPath('D:\\应用\\HuobaoDrama'), false)
+  assert.equal(isAsciiPath('C:\\Program Files\\SuisuiDramaStudio'), true)
+  assert.equal(isAsciiPath('C:\\用户\\SuisuiDramaStudio'), false)
+  assert.equal(isAsciiPath('D:\\应用\\SuisuiDramaStudio'), false)
   assert.equal(isAsciiPath(''), false)
 })
 
 test('runtime staging copies every backend dependency, reuses cache and refreshes on package change', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'huobao-runtime-'))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suisui-runtime-'))
   try {
     const resources = makeResources(root)
     const options = { version: '1.0.0', userDataDir: path.join(root, 'userData') }
@@ -57,7 +57,7 @@ test('runtime staging copies every backend dependency, reuses cache and refreshe
 })
 
 test('a Chinese user profile falls back to PUBLIC or per-identity ProgramData ASCII runtime cache', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'huobao-runtime-fallback-'))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suisui-runtime-fallback-'))
   try {
     const resources = makeResources(root)
     const publicDir = path.join(root, 'Public')
@@ -65,21 +65,21 @@ test('a Chinese user profile falls back to PUBLIC or per-identity ProgramData AS
     const staged = await resolveRuntimeResources(resources, {
       platform: 'win32',
       version: '1.0.0',
-      userDataDir: path.join(root, '中文用户', 'HuobaoDrama'),
+      userDataDir: path.join(root, '中文用户', 'SuisuiDramaStudio'),
       publicDir,
       programDataDir: programData,
     })
     assert.equal(isAsciiPath(staged), true)
-    assert.ok(staged.startsWith(path.join(publicDir, 'HuobaoDrama-runtime-')))
+    assert.ok(staged.startsWith(path.join(publicDir, 'SuisuiDramaStudio-runtime-')))
 
     const stagedProgramData = await resolveRuntimeResources(resources, {
       platform: 'win32',
       version: '1.0.0',
-      userDataDir: path.join(root, '中文用户', 'HuobaoDrama'),
+      userDataDir: path.join(root, '中文用户', 'SuisuiDramaStudio'),
       programDataDir: programData,
     })
     assert.equal(isAsciiPath(stagedProgramData), true)
-    assert.ok(stagedProgramData.startsWith(path.join(programData, 'HuobaoDrama-runtime-')))
+    assert.ok(stagedProgramData.startsWith(path.join(programData, 'SuisuiDramaStudio-runtime-')))
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

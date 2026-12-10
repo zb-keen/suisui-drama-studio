@@ -40,9 +40,9 @@ test('assertSafeProbeUrl blocks cloud metadata always and private IPs when confi
     SsrfBlockedError,
   )
 
-  const prevBlock = process.env.HUOBAO_BLOCK_PRIVATE_PROBE
+  const prevBlock = process.env.SUISUI_BLOCK_PRIVATE_PROBE
   try {
-    process.env.HUOBAO_BLOCK_PRIVATE_PROBE = 'true'
+    process.env.SUISUI_BLOCK_PRIVATE_PROBE = 'true'
     await assert.rejects(
       () => assertSafeProbeUrl('http://127.0.0.1:5680/api/v1/health'),
       SsrfBlockedError,
@@ -52,17 +52,17 @@ test('assertSafeProbeUrl blocks cloud metadata always and private IPs when confi
       SsrfBlockedError,
     )
   } finally {
-    if (prevBlock === undefined) delete process.env.HUOBAO_BLOCK_PRIVATE_PROBE
-    else process.env.HUOBAO_BLOCK_PRIVATE_PROBE = prevBlock
+    if (prevBlock === undefined) delete process.env.SUISUI_BLOCK_PRIVATE_PROBE
+    else process.env.SUISUI_BLOCK_PRIVATE_PROBE = prevBlock
   }
 })
 
 test('optional server access token protects API and allows signed static media URLs', async () => {
-  const prevToken = process.env.HUOBAO_ACCESS_TOKEN
-  const prevDesktop = process.env.HUOBAO_DESKTOP
+  const prevToken = process.env.SUISUI_ACCESS_TOKEN
+  const prevDesktop = process.env.SUISUI_DESKTOP
   try {
-    process.env.HUOBAO_ACCESS_TOKEN = 'test-secret-token-2026'
-    delete process.env.HUOBAO_DESKTOP
+    process.env.SUISUI_ACCESS_TOKEN = 'test-secret-token-2026'
+    delete process.env.SUISUI_DESKTOP
 
     const app = new Hono()
     app.get('/api/v1/health', (c) => c.json({ status: 'ok' }))
@@ -94,7 +94,7 @@ test('optional server access token protects API and allows signed static media U
     })
     assert.equal(loginResp.status, 200)
     const cookieHeader = loginResp.headers.get('set-cookie') || ''
-    assert.match(cookieHeader, /huobao_session=/)
+    assert.match(cookieHeader, /suisui_session=/)
     assert.match(cookieHeader, /HttpOnly/i)
 
     const cookiePair = cookieHeader.split(';')[0]
@@ -110,9 +110,9 @@ test('optional server access token protects API and allows signed static media U
     assert.equal(signedResp.status, 200)
     assert.equal(await signedResp.text(), 'video-bytes')
   } finally {
-    if (prevToken === undefined) delete process.env.HUOBAO_ACCESS_TOKEN
-    else process.env.HUOBAO_ACCESS_TOKEN = prevToken
-    if (prevDesktop === undefined) delete process.env.HUOBAO_DESKTOP
-    else process.env.HUOBAO_DESKTOP = prevDesktop
+    if (prevToken === undefined) delete process.env.SUISUI_ACCESS_TOKEN
+    else process.env.SUISUI_ACCESS_TOKEN = prevToken
+    if (prevDesktop === undefined) delete process.env.SUISUI_DESKTOP
+    else process.env.SUISUI_DESKTOP = prevDesktop
   }
 })

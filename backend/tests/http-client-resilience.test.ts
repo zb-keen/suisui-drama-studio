@@ -5,13 +5,12 @@ import {
   extractNetworkErrorCodes,
   fetchWithConnectRetry,
   isPreRequestConnectError,
-  swapFiremuxOrigin,
 } from '../src/utils/http-client.ts'
 import { safeTaskError } from '../src/services/video-download.ts'
 
 test('safeTaskError preserves undici error.cause while redacting secrets and URLs', () => {
   const cause = Object.assign(
-    new Error('Connect Timeout Error (attempted address: https://api.firemux.com/v1beta?key=sk-secret123, timeout: 10000ms)'),
+    new Error('Connect Timeout Error (attempted address: https://api.example.com/v1beta?key=sk-secret123, timeout: 10000ms)'),
     { code: 'UND_ERR_CONNECT_TIMEOUT' },
   )
   const err = new TypeError('fetch failed', { cause })
@@ -20,7 +19,7 @@ test('safeTaskError preserves undici error.cause while redacting secrets and URL
   assert.match(formatted, /^fetch failed \[UND_ERR_CONNECT_TIMEOUT:/)
   assert.ok(formatted.includes('[URL omitted]'), formatted)
   assert.ok(!formatted.includes('sk-secret123'), formatted)
-  assert.ok(!formatted.includes('api.firemux.com'), formatted)
+  assert.ok(!formatted.includes('api.example.com'), formatted)
 })
 
 test('isPreRequestConnectError only allows strictly pre-send connect/DNS errors', () => {
@@ -28,7 +27,7 @@ test('isPreRequestConnectError only allows strictly pre-send connect/DNS errors'
     cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
   })
   const dnsErr = new TypeError('fetch failed', {
-    cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.firemux.com'), { code: 'ENOTFOUND' }),
+    cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.example.com'), { code: 'ENOTFOUND' }),
   })
   const aggregateRefused = new TypeError('fetch failed', {
     cause: new AggregateError([Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })]),
@@ -56,23 +55,7 @@ test('isPreRequestConnectError only allows strictly pre-send connect/DNS errors'
   assert.equal(isPreRequestConnectError(abortTimeout), false)
 })
 
-test('swapFiremuxOrigin switches between .com/.site and .cn while keeping path and query intact', () => {
-  assert.equal(
-    swapFiremuxOrigin('https://api.firemux.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=abc'),
-    'https://api.firemux.cn/v1beta/models/gemini-3.1-flash-image:generateContent?key=abc',
-  )
-  assert.equal(
-    swapFiremuxOrigin('https://api.chatfire.site/v1/images/generations'),
-    'https://api.firemux.cn/v1/images/generations',
-  )
-  assert.equal(
-    swapFiremuxOrigin('https://api.firemux.cn/v1/images/generations'),
-    'https://api.firemux.com/v1/images/generations',
-  )
-  assert.equal(swapFiremuxOrigin('https://api.openai.com/v1/images/generations'), null)
-})
-
-test('fetchWithConnectRetry fails over from api.firemux.com to api.firemux.cn on connect timeout', async () => {
+test('fetchWithConnectRetry retries the SAME url on connect timeout (no origin failover)', async () => {
   const seenUrls: string[] = []
   const retries: Array<{ attempt: number; failover: boolean; nextUrl: string }> = []
   const form = new FormData()
@@ -90,12 +73,11 @@ test('fetchWithConnectRetry fails over from api.firemux.com to api.firemux.cn on
   }) as typeof fetch
 
   const resp = await fetchWithConnectRetry(
-    'https://api.firemux.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=test',
+    'https://api.example.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=test',
     { method: 'POST', body: form },
     {
       maxRetries: 2,
       backoffMs: [0, 0],
-      allowFiremuxFailover: true,
       fetchImpl: mockFetch,
       onRetry: (info) => retries.push({ attempt: info.attempt, failover: info.failover, nextUrl: info.nextUrl }),
     },
@@ -103,11 +85,11 @@ test('fetchWithConnectRetry fails over from api.firemux.com to api.firemux.cn on
 
   assert.equal(resp.status, 200)
   assert.deepEqual(seenUrls, [
-    'https://api.firemux.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=test',
-    'https://api.firemux.cn/v1beta/models/gemini-3.1-flash-image:generateContent?key=test',
+    'https://api.example.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=test',
+    'https://api.example.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=test',
   ])
   assert.equal(retries.length, 1)
-  assert.equal(retries[0].failover, true)
+  assert.equal(retries[0].failover, false)
 })
 
 test('fetchWithConnectRetry does NOT retry headers timeout (prevents duplicate billing)', async () => {
@@ -121,7 +103,7 @@ test('fetchWithConnectRetry does NOT retry headers timeout (prevents duplicate b
 
   await assert.rejects(
     () => fetchWithConnectRetry(
-      'https://api.firemux.com/v1/images/generations',
+      'https://api.example.com/v1/images/generations',
       { method: 'POST' },
       { maxRetries: 2, backoffMs: [0, 0], fetchImpl: mockFetch },
     ),
@@ -132,7 +114,7 @@ test('fetchWithConnectRetry does NOT retry headers timeout (prevents duplicate b
 
 test('configureGlobalHttpDispatcher registers undici dispatcher for direct and proxy env', () => {
   const sym = Symbol.for('undici.globalDispatcher.1')
-  const direct = configureGlobalHttpDispatcher({ HUOBAO_CONNECT_TIMEOUT_MS: '25000' }, true)
+  const direct = configureGlobalHttpDispatcher({ SUISUI_CONNECT_TIMEOUT_MS: '25000' }, true)
   assert.equal(direct.proxyEnabled, false)
   assert.equal(direct.connectTimeoutMs, 25_000)
   assert.equal(direct.headersTimeoutMs, 600_000)

@@ -51,7 +51,7 @@
 
 | 面 | 入口 | 输入 | 输出 | 状态 | 归属模块 | 消费端 |
 |---|---|---|---|---|---|---|
-| 系列圣经 | GET/PUT /dramas/:id/bible | 世界观/人物弧光/关系/事实 | series_bibles 一行/剧 | ✅🧪 | routes/bible.ts、services/series-bible.ts | preflight、Agent 上下文 |
+| 系列圣经 | GET/PUT /dramas/:id/bible | 世界观/人物弧光/关系/事实 | series_bibles 一行/剧（含 decision_log 审美门决断日志，阶段 5） | ✅🧪 | routes/bible.ts、services/series-bible.ts | preflight、Agent 上下文 |
 | 伏笔台账 | GET/POST /dramas/:id/foreshadowings、PUT …/:fid | 描述/埋设集/状态 | planted→paid_off 翻转 + 回收集 | ✅🧪 | 同上 | Agent 上下文、摘要回写 |
 | 每集摘要 | GET /episodes/:id/summary | 集 | episode_summaries（auto/manual） | ✅🧪 | 同上 | 前集上下文、pipeline summary 步 |
 | 圣经上下文注入 | Agent 动态指令拼装（无独立入口） | dramaId/episodeId | 文本块（圣经+未回收伏笔+前 3 集摘要） | ✅🧪 | services/bible-context.ts、agents/index.ts | script_rewriter、storyboard_breaker |
@@ -80,7 +80,7 @@
 | 成本账本记账 | sys_task 成功（handle*Complete）与失败（failTask）钩子 | 任务终态 | cost_ledger 一行/任务（失败照样入账；未定价 cost=null、priced=false） | ✅🧪 | services/cost-ledger.ts、services/generation.ts | 成本汇总、pipeline 预算 |
 | 价格表 | POST /price-book | service_type/provider/model/unit_price/unit | price_book 行（精确 model 优先、provider 通配兜底） | ✅🧪 | routes/stage4.ts、services/cost-ledger.ts | 记账定价 |
 | 成本汇总 | GET /episodes/:id/costs | 集 | 逐镜明细 + 集总成本 + 每过审镜成本（无过审镜 → null + note） | ✅🧪 | routes/stage4.ts | 前端、Agent、预算判断 |
-| Pipeline 自动驾驶 | POST /pipeline/episodes/:id/run、GET /pipeline/episodes/:id/run、GET /pipeline/runs/:id | 集 + {max_storyboard_retries, episode_budget} | pipeline_runs（stage/status/mode/paused/checkpoints/log）；两检查点 awaiting_* 暂停 | ✅🧪（生产执行器 🔌） | routes/stage4.ts、services/pipeline.ts、services/pipeline-executors.ts | Agent、CLI |
+| Pipeline 自动驾驶 | POST /pipeline/episodes/:id/run、GET /pipeline/episodes/:id/run、GET /pipeline/runs/:id | 集 + {max_storyboard_retries, episode_budget, storyboard_gate_all_episodes} | pipeline_runs（stage/status/mode/paused/checkpoints/log）；五道审美门停车（见 §9） | ✅🧪（生产执行器 🔌） | routes/stage4.ts、services/pipeline.ts、services/pipeline-executors.ts | Agent、CLI |
 | Pipeline 暂停/接管 | POST /pipeline/runs/:id/pause {by, takeover} | run | paused=1 落库、mode=manual_takeover | ✅🧪 | 同上 | 用户干预 |
 | Pipeline 交回/放行 | POST /pipeline/runs/:id/resume {approve, by} | run | 检查点 approve 放行；恢复重读状态、已完成步跳过 | ✅🧪 | 同上 | 用户、Agent |
 | Pipeline CLI | backend/scripts/run-episode.ts（--episode/--resume/--pause/--status，--dry-run 造假执行器） | 命令行参数 | run JSON | ✅🧪 | scripts/run-episode.ts | Agent 无头驱动 |
@@ -89,7 +89,8 @@
 
 | 面 | 入口 | 输入 | 输出 | 状态 | 归属模块 | 消费端 |
 |---|---|---|---|---|---|---|
-| AI 服务配置 | GET/POST /ai-configs、GET/PUT/DELETE /ai-configs/:id、POST /ai-configs/test、GET /ai-configs/firemux-pricing、/ai-providers | text/image/video/tts 配置 | 配置 CRUD + 连通性测试 | ✅ | routes/aiConfigs.ts、services/ai.ts | 全部生成面、pipeline 配置 preflight |
+| AI 服务配置 | GET/POST /ai-configs、GET/PUT/DELETE /ai-configs/:id、POST /ai-configs/test、/ai-providers | text/image/video/tts 配置 | 配置 CRUD + 连通性测试 | ✅ | routes/aiConfigs.ts、services/ai.ts | 全部生成面、pipeline 配置 preflight |
+| 百炼快捷配置 | 设置页「百炼快捷配置」卡（一键写入） | 一个百炼 API Key | 文本（通义）/图片（万相图像）/视频（wan3.0-video）/配音（CosyVoice）四线预设配置 | ✅ | frontend settings.vue（bailianQuickConfigs）、adapters/aliyun-image.ts、adapters/aliyun-cosyvoice-tts.ts、adapters/aliyun-wan-video.ts | AI 服务配置（四线默认口径） |
 | 风格预设 | GET/POST /style-presets、PUT/DELETE /style-presets/:id | 预设 | CRUD（种子内容寻址升级） | ✅ | routes/stylePresets.ts | 生图/生视频风格注入 |
 | Agent 提示词 | GET /prompts、GET/PUT /prompts/:type、POST /prompts/:type/reset | 提示词文件 | 读写/重置 | ✅ | routes/prompts.ts、agents/prompts | Agent 行为 |
 | 技能文件 | GET/PUT/POST/DELETE /skills/* | 技能文档 | 文件 CRUD | ✅ | routes/skills.ts | Agent |
@@ -105,3 +106,15 @@
 | 项目专属薄层 | 项目根 `AGENTS.md` | — | 本项目红线 + 工程事实 + pstack 指针 | ✅ | AGENTS.md | 接手本仓的 agent |
 | 本地映射说明 | `docs/pstack-local-mapping.md` | — | pstack 件 ↔ 本项目落点、红线 ↔ 既有强制者对照 | ✅ | docs/pstack-local-mapping.md | agent、/correct |
 | 失败复盘素材 | `docs/corrections/` | 踩坑/纠正记录 | /correct 的归类与升格处置输入 | ✅ | docs/corrections/ | pstack /correct |
+
+## 9. 阶段 5 · 人工审美门层（双模式共用同一状态与决断记录）
+
+| 面 | 入口 | 输入 | 输出 | 状态 | 归属模块 | 消费端 |
+|---|---|---|---|---|---|---|
+| 审美门状态机 | 服务层（pipeline 内部调用，无独立入口） | gate_type（G0_outline/G1_visual_lock/G2_voice_lock/G3_first_storyboards/G4_final_review）+ scope | aesthetic_gates 一行/轮（awaiting→approved/approved_with_notes/rejected）；开门幂等、驳回开新轮 round+1 | ✅🧪 | services/aesthetic-gates.ts、services/pipeline.ts | pipeline 五处停车点 |
+| 待决断包构建 | 服务层 buildGatePacket（开门时自动构建/刷新） | drama/episode 现行落库状态 | packet{summary, materials[], warnings[]}（G2 另含逐角色候选 characters[]） | ✅🧪 | services/aesthetic-gates.ts | 决断界面、Agent |
+| 门列表/详情 | GET /gates?drama_id=&episode_id=&status=&gate_type=、GET /gates/:id | 过滤条件 | 门列表 / 待决断包详情 | ✅🧪 | routes/gates.ts | 前端决断面板、Agent |
+| 手动开门 | POST /gates/open | gate_type/drama_id/episode_id | 门（已有 awaiting 时返回同一门并刷新包） | ✅🧪 | routes/gates.ts | 半自动立项呈报（G0 等） |
+| 决断（双模式共用） | POST /gates/:id/decide | decision（approved/approved_with_notes/rejected）+ by + notes（后两者必填）+ selections（G2） | 决断落库；G2 selections 落定嗓并锁定；驳回置关联 run needs_attention；回写圣经决断日志 | ✅🧪 | routes/gates.ts、services/aesthetic-gates.ts | 前端决断面板、Agent、pipeline resume |
+| 界面决断面板 | 工作台集页顶部 GateDecisionPanel（轮询待决断门） | 同上决断接口 | 待决断包呈现（图/音频试听/视频/文本）＋三决断入口＋G2 候选单选；决断后自动 resume 交回 | ✅🧪 | frontend/app/components/episode/GateDecisionPanel.vue、composables/useApi.ts（gateAPI/pipelineAPI） | 用户（半自动） |
+| 圣经决断日志 | GET /dramas/:id/bible 的 decision_log 字段 | 每次决断自动追加 | 条目{gate_id, gate_type, round, episode_id, decision, by, notes, at}（只追加） | ✅🧪 | services/series-bible.ts（appendBibleDecisionLog） | 决断追溯、Agent 上下文 |

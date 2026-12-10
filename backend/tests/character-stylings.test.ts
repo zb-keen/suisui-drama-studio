@@ -8,9 +8,9 @@ import Database from 'better-sqlite3'
 import { Hono } from 'hono'
 import { eq } from 'drizzle-orm'
 
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'huobao-char-stylings-'))
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-char-stylings-'))
 process.env.SQLITE_PATH = path.join(root, 'stylings.sqlite3')
-process.env.HUOBAO_DATA_DIR = root
+process.env.SUISUI_DATA_DIR = root
 process.env.STORAGE_PATH = path.join(root, 'static')
 process.env.MYSQL_AUTO_IMPORT = 'false'
 process.env.FFMPEG_BIN = '/usr/bin/false'

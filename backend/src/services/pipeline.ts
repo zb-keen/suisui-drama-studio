@@ -2,10 +2,15 @@
  * 阶段 4 · 双驱动编排（同一条流水线、同一套状态机，引擎与驾驶员解耦）
  *
  * 两种驾驶方式共用本 runner 与同一组步骤服务函数（PipelineExecutors）：
- *  ① 自动（auto）：Agent 经 REST/CLI 无头端到端驱动，只在两个审美检查点停等——
- *     资产定版（awaiting_asset_approval）、成片终审（awaiting_final_review）。
+ *  ① 自动（auto）：Agent 经 REST/CLI 无头端到端驱动，只在审美门前停等（见下）。
  *  ② 半自动（manual）：用户本人在界面逐步手点原版完整产出路径；界面每步与自动模式
  *     走同一服务层/同一状态落点（tasks/generation/merge/tts 等），不另起一套逻辑。
+ *
+ * 阶段 5 起审美决断统一走「人工审美门」（services/aesthetic-gates.ts，五道门一等状态）：
+ * G0 选题大纲（启动前，awaiting_human）、G1 视觉定版（检查点1，awaiting_asset_approval）、
+ * G2 定嗓（tts 前，awaiting_human）、G3 分镜首验（第一集 video 前，awaiting_human）、
+ * G4 成片终审（检查点2，awaiting_final_review）。两种模式跑到门前都停车生成待决断包，
+ * 决断（决断接口 decideGate 或 resume approve）落同一份记录后才放行，不许自动放行。
  *
  * 中途切换：
  *  - 自动跑着的活可 pause（状态落库）；人用常规 API/服务手动完成某步后 resume 交回——
@@ -23,6 +28,9 @@ import { getEpisodeCosts } from './cost-ledger.js'
 import { runAutoStoryboardQc, type ClipProbe } from './storyboard-qc.js'
 import { extractDialogueFromDescription } from './subtitle.js'
 import { listEpisodeLines } from './episode-tts.js'
+import {
+  GATE_TITLES, decideGate, getGate, isGateSatisfied, latestGate, openGate, type GateType,
+} from './aesthetic-gates.js'
 
 export const PIPELINE_STAGES = [
   'rewrite', 'extract', 'assets', 'storyboards', 'video_prompts', 'video', 'tts', 'qc', 'merge', 'summary',
@@ -51,6 +59,8 @@ type RunRow = typeof schema.pipelineRuns.$inferSelect
 export interface PipelineOptions {
   maxStoryboardRetries?: number
   episodeBudget?: number | null
+  /** 阶段 5 · G3 分镜首验门开关：true=每集必停；缺省 false=仅第一集停，后续集自动质检+抽检 */
+  storyboardGateAllEpisodes?: boolean
 }
 
 interface RunLogEntry { at: string; stage: string; event: string; detail?: string }
@@ -58,6 +68,10 @@ interface Checkpoints {
   asset_approved?: boolean
   final_approved?: boolean
   regen_attempts?: Record<string, number>
+  /** 阶段 5：当前停车待决断的审美门 id（awaiting_human / 检查点共用） */
+  pending_gate_id?: number
+  /** 阶段 5：最近被驳回的审美门 id（needs_attention 后 resume 回原门前重新呈报） */
+  rejected_gate_id?: number
 }
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
@@ -112,6 +126,36 @@ async function patchRun(runId: number, patch: Partial<RunRow>, logEntry?: RunLog
 
 function logEntry(stage: string, event: string, detail?: string): RunLogEntry {
   return { at: now(), stage, event, detail }
+}
+
+// ─── 阶段 5 · 审美门停车：开门（或刷新待决断包）并把 run 停在门前 ──────────────
+
+const GATE_LOG_STAGE: Record<GateType, string> = {
+  G0_outline: 'gate_g0', G1_visual_lock: 'asset_approval', G2_voice_lock: 'gate_g2',
+  G3_first_storyboards: 'gate_g3', G4_final_review: 'final_review',
+}
+
+/**
+ * 在审美门前停车：生成/刷新待决断包（aesthetic_gates 一等状态），run 置停车状态。
+ * 两种模式共用——自动模式停在此处等决断；半自动在界面呈现同一待决断包与决断入口。
+ * stage 保留在门前步（G1/G4 沿用既有 asset_approval/final_review 标记），
+ * 驳回重做后 resume 回到同一位置重新开门呈报（round+1）。
+ */
+async function parkAtGate(
+  run: RunRow, gateType: GateType,
+  scope: { dramaId: number; episodeId?: number | null },
+  parkStatus: string, parkStage?: string,
+): Promise<RunRow> {
+  const gate = await openGate({
+    gateType, dramaId: scope.dramaId, episodeId: scope.episodeId ?? null, runId: run.id,
+  })
+  const cps = parseJson<Checkpoints>(run.checkpoints, {})
+  cps.pending_gate_id = gate.id
+  return patchRun(run.id, {
+    status: parkStatus,
+    ...(parkStage ? { stage: parkStage } : {}),
+    checkpoints: JSON.stringify(cps),
+  }, logEntry(GATE_LOG_STAGE[gateType], 'gate', `${GATE_TITLES[gateType]} 第 ${gate.round} 轮待决断（待决断包 #${gate.id}，决断前不许放行）`))
 }
 
 // ─── 每步幂等完成性检查（重读当前状态；UI 手点与 runner 共用同一落点） ──────────
@@ -208,6 +252,11 @@ async function driveLoop(runId: number, executors: PipelineExecutors): Promise<R
   const maxRetries = options.maxStoryboardRetries ?? 2
   const budget = options.episodeBudget ?? null
 
+  // 审美门 G0（选题大纲门，剧级）：任何一步执行前先查——未决断不许进入资产生产
+  if (!(await isGateSatisfied('G0_outline', { dramaId: episode.dramaId }))) {
+    return parkAtGate(run, 'G0_outline', { dramaId: episode.dramaId }, 'awaiting_human', 'rewrite')
+  }
+
   let stageIdx = Math.max(0, PIPELINE_STAGES.indexOf(run.stage as PipelineStage))
 
   while (stageIdx < PIPELINE_STAGES.length) {
@@ -218,13 +267,20 @@ async function driveLoop(runId: number, executors: PipelineExecutors): Promise<R
     }
     const stage = PIPELINE_STAGES[stageIdx]
 
-    // 检查点 1：资产定版——进入 storyboards 步之前停等
+    // 检查点 1 = 审美门 G1（视觉定版门）——进入 storyboards 步之前停等。
+    // 放行口径两种等价：本 run checkpoints 的 asset_approved（resume approve 路径），
+    // 或 G1 门已由决断接口（界面/Agent）决断通过——同一道门、同一份决断记录。
     if (stage === 'storyboards') {
       const cps = parseJson<Checkpoints>(run.checkpoints, {})
       if (!cps.asset_approved) {
-        return patchRun(runId, {
-          stage: 'asset_approval', status: 'awaiting_asset_approval',
-        }, logEntry('asset_approval', 'checkpoint', '检查点1：等待资产定版批准（resume approve 后继续）'))
+        if (await isGateSatisfied('G1_visual_lock', { dramaId: episode.dramaId, episodeId: episode.id })) {
+          run = await patchRun(runId, {
+            checkpoints: JSON.stringify({ ...cps, asset_approved: true }),
+          }, logEntry('asset_approval', 'gate_approved', 'G1 视觉定版门已决断放行（决断接口），回填检查点继续'))
+        } else {
+          return parkAtGate(run, 'G1_visual_lock', { dramaId: episode.dramaId, episodeId: episode.id },
+            'awaiting_asset_approval', 'asset_approval')
+        }
       }
     }
 
@@ -233,6 +289,23 @@ async function driveLoop(runId: number, executors: PipelineExecutors): Promise<R
       run = await patchRun(runId, { stage }, logEntry(stage, 'skip', '完成性检查通过（已落库），跳过不重跑'))
       stageIdx++
       continue
+    }
+
+    // 审美门 G3（分镜首验门）：第一集（或开关切回每集必停时）在 video 步前停车，
+    // 全量分镜图过目决断后才许进入视频生成
+    if (stage === 'video' && (episode.episodeNumber === 1 || options.storyboardGateAllEpisodes === true)) {
+      if (!(await isGateSatisfied('G3_first_storyboards', { dramaId: episode.dramaId, episodeId: episode.id }))) {
+        return parkAtGate(run, 'G3_first_storyboards', { dramaId: episode.dramaId, episodeId: episode.id },
+          'awaiting_human', 'video')
+      }
+    }
+
+    // 审美门 G2（定嗓门，剧级）：tts 步前停车，主要角色逐人试听选定后才许批量合成配音
+    if (stage === 'tts') {
+      if (!(await isGateSatisfied('G2_voice_lock', { dramaId: episode.dramaId }))) {
+        return parkAtGate(run, 'G2_voice_lock', { dramaId: episode.dramaId, episodeId: episode.id },
+          'awaiting_human', 'tts')
+      }
     }
 
     run = await patchRun(runId, { stage, status: 'running' }, logEntry(stage, 'start'))
@@ -253,12 +326,14 @@ async function driveLoop(runId: number, executors: PipelineExecutors): Promise<R
     stageIdx++
   }
 
-  // 检查点 2：成片终审——summary 完成后、置 completed 之前停等
+  // 检查点 2 = 审美门 G4（成片终审门）——summary 完成后、置 completed（标记成片）之前停等。
+  // 放行口径与 G1 相同：checkpoints.final_approved 或 G4 门已决断通过，二者同一份记录。
   run = await getRun(runId)
   const cps = parseJson<Checkpoints>(run.checkpoints, {})
-  if (!cps.final_approved) {
-    return patchRun(runId, { stage: 'final_review', status: 'awaiting_final_review' },
-      logEntry('final_review', 'checkpoint', '检查点2：等待成片终审批准（resume approve 后完成）'))
+  if (!cps.final_approved
+    && !(await isGateSatisfied('G4_final_review', { dramaId: episode.dramaId, episodeId: episode.id }))) {
+    return parkAtGate(run, 'G4_final_review', { dramaId: episode.dramaId, episodeId: episode.id },
+      'awaiting_final_review', 'final_review')
   }
   return patchRun(runId, { stage: 'completed', status: 'completed' }, logEntry('completed', 'done', '全流程完成'))
 }
@@ -352,7 +427,7 @@ export async function startEpisodePipeline(
   if (!episode) throw new Error('集不存在')
   const [active] = await db.select().from(schema.pipelineRuns)
     .where(eq(schema.pipelineRuns.episodeId, episodeId)).orderBy(desc(schema.pipelineRuns.id)).limit(1)
-  if (active && ['running', 'paused', 'awaiting_asset_approval', 'awaiting_final_review', 'needs_attention'].includes(active.status)) {
+  if (active && ['running', 'paused', 'awaiting_asset_approval', 'awaiting_final_review', 'awaiting_human', 'needs_attention'].includes(active.status)) {
     return presentRun(active)
   }
   const ts = now()
@@ -406,27 +481,61 @@ export async function resumePipeline(
   if (run.status === 'completed') return presentRun(run)
   const cps = parseJson<Checkpoints>(run.checkpoints, {})
   if (run.status === 'awaiting_asset_approval') {
-    if (!opts.approve) throw new Error('检查点1（资产定版）需要 approve=true 才能继续')
+    // G1 视觉定版门：门已由决断接口通过 → 直接放行；门待决断 → 须 approve（决断在此落库）
+    const gate = await latestGate('G1_visual_lock', { dramaId: run.dramaId ?? 0, episodeId: run.episodeId })
+    if (gate?.status === 'awaiting') {
+      if (!opts.approve) throw new Error('检查点1（G1 视觉定版门）待决断：请先在决断入口决断，或以 approve=true 放行')
+      await decideGate(gate.id, { decision: 'approved', by: opts.by || 'user' })
+    }
     cps.asset_approved = true
+    delete cps.pending_gate_id
     run = await patchRun(runId, {
       checkpoints: JSON.stringify(cps), status: 'running', stage: 'storyboards', mode: 'auto', paused: 0, pausedBy: null,
     }, logEntry('asset_approval', 'approved', `由 ${opts.by || 'user'} 批准资产定版，交回自动驾驶`))
   } else if (run.status === 'awaiting_final_review') {
-    if (!opts.approve) throw new Error('检查点2（成片终审）需要 approve=true 才能完成')
+    // G4 成片终审门：口径同 G1
+    const gate = await latestGate('G4_final_review', { dramaId: run.dramaId ?? 0, episodeId: run.episodeId })
+    if (gate?.status === 'awaiting') {
+      if (!opts.approve) throw new Error('检查点2（G4 成片终审门）待决断：请先在决断入口决断，或以 approve=true 放行')
+      await decideGate(gate.id, { decision: 'approved', by: opts.by || 'user' })
+    }
     cps.final_approved = true
+    delete cps.pending_gate_id
     run = await patchRun(runId, {
       checkpoints: JSON.stringify(cps), status: 'running', stage: 'summary', mode: 'auto', paused: 0, pausedBy: null,
     }, logEntry('final_review', 'approved', `由 ${opts.by || 'user'} 批准成片终审`))
     const done = await patchRun(runId, { stage: 'completed', status: 'completed' },
       logEntry('completed', 'done', '全流程完成'))
     return presentRun(done)
+  } else if (run.status === 'awaiting_human') {
+    // G0/G2/G3 停车：待决断包在 aesthetic_gates，决断走同一 decideGate。
+    // 门已决断通过（决断接口先行）→ 直接交回；门仍待决断 → 须 approve（决断在此落库）。
+    const gate = cps.pending_gate_id ? await getGate(cps.pending_gate_id) : null
+    if (gate?.status === 'awaiting') {
+      if (!opts.approve) throw new Error(`${gate.gate_title} 待决断（待决断包 #${gate.id}）：请先决断，或以 approve=true 放行`)
+      await decideGate(gate.id, { decision: 'approved', by: opts.by || 'user' })
+    } else if (gate && gate.status === 'rejected') {
+      throw new Error(`${gate.gate_title} 已被驳回：请先重做对应环节，再 resume 重新呈报`)
+    }
+    delete cps.pending_gate_id
+    run = await patchRun(runId, {
+      checkpoints: JSON.stringify(cps), status: 'running', mode: 'auto', paused: 0, pausedBy: null,
+    }, logEntry(run.stage, 'resume', `由 ${opts.by || 'user'} 交回自动驾驶（审美门已决断放行）`))
   } else if (run.status === 'paused' || run.paused === 1) {
     run = await patchRun(runId, { paused: 0, pausedBy: null, status: 'running', mode: 'auto' },
       logEntry(run.stage, 'resume', `由 ${opts.by || 'user'} 交回自动驾驶；恢复时重读状态，已完成步跳过`))
   } else if (run.status === 'needs_attention') {
-    // 从 qc 步重入：完成性检查会放行已过审镜，驳回镜重新进入自动重抽（计数保留）
-    run = await patchRun(runId, { status: 'running', stage: 'qc', error: null, mode: 'auto' },
-      logEntry('qc', 'resume', 'needs_attention 后人工处理完毕，交回自动驾驶重入质检/重抽'))
+    if (cps.rejected_gate_id) {
+      // 审美门驳回后的交回：stage 保留在门前，driveLoop 会在原门前开新一轮门重新呈报
+      delete cps.rejected_gate_id
+      run = await patchRun(runId, {
+        status: 'running', error: null, mode: 'auto', checkpoints: JSON.stringify(cps),
+      }, logEntry(run.stage, 'resume', '审美门驳回后对应环节已重做，交回自动驾驶回原门前重新呈报'))
+    } else {
+      // 从 qc 步重入：完成性检查会放行已过审镜，驳回镜重新进入自动重抽（计数保留）
+      run = await patchRun(runId, { status: 'running', stage: 'qc', error: null, mode: 'auto' },
+        logEntry('qc', 'resume', 'needs_attention 后人工处理完毕，交回自动驾驶重入质检/重抽'))
+    }
   } else if (run.status === 'failed') {
     run = await patchRun(runId, { status: 'running', error: null, mode: 'auto' },
       logEntry(run.stage, 'resume', '失败后交回自动驾驶，从当前步重入（已完成步跳过）'))

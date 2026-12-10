@@ -66,10 +66,10 @@ export function isPrivateOrLoopbackIp(rawIp: string): boolean {
 
 export function shouldBlockPrivateProbe(): boolean {
   if ((process.env.ALLOW_PRIVATE_AI_HOST || '').toLowerCase() === 'true') return false
-  if ((process.env.HUOBAO_BLOCK_PRIVATE_PROBE || '').toLowerCase() === 'true') return true
+  if ((process.env.SUISUI_BLOCK_PRIVATE_PROBE || '').toLowerCase() === 'true') return true
   // 开启访问口令的非桌面部署默认视为公网服务，拦截对宿主机内网的探测
-  const hasServerToken = Boolean(process.env.HUOBAO_ACCESS_TOKEN?.trim())
-  const isDesktop = process.env.HUOBAO_DESKTOP === '1'
+  const hasServerToken = Boolean(process.env.SUISUI_ACCESS_TOKEN?.trim())
+  const isDesktop = process.env.SUISUI_DESKTOP === '1'
   return hasServerToken && !isDesktop
 }
 

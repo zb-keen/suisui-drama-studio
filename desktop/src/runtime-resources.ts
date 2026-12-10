@@ -109,11 +109,11 @@ function renameWithRetry(rawFs: typeof fs, from: string, to: string, attempts = 
 function candidateBases(options: RuntimeOptions, shortId: string): string[] {
   const raw = [
     path.join(options.userDataDir, 'runtime'),
-    options.localAppDataDir ? path.join(options.localAppDataDir, 'HuobaoDrama', 'runtime') : '',
+    options.localAppDataDir ? path.join(options.localAppDataDir, 'SuisuiDramaStudio', 'runtime') : '',
     // C:\Users\Public 在所有 Windows 版本上均为纯 ASCII 且对普通非管理员账户默认可写
-    options.publicDir ? path.join(options.publicDir, `HuobaoDrama-runtime-${shortId}`) : '',
+    options.publicDir ? path.join(options.publicDir, `SuisuiDramaStudio-runtime-${shortId}`) : '',
     // ProgramData 按身份哈希分目录，避免管理员与普通账户共用同一父目录引发 ACL 权限冲突
-    options.programDataDir ? path.join(options.programDataDir, `HuobaoDrama-runtime-${shortId}`) : '',
+    options.programDataDir ? path.join(options.programDataDir, `SuisuiDramaStudio-runtime-${shortId}`) : '',
   ]
   return [...new Set(raw.filter(isAsciiPath))]
 }
@@ -135,7 +135,7 @@ export function stageRuntimeResources(resourcesPath: string, options: RuntimeOpt
     try {
       if (ready(rawFs, directory, signature, options.version)) return directory
       rawFs.mkdirSync(base, { recursive: true })
-      const probe = path.join(base, `.huobao-write-${process.pid}`)
+      const probe = path.join(base, `.suisui-write-${process.pid}`)
       rawFs.writeFileSync(probe, 'probe')
       rawFs.rmSync(probe, { force: true })
 

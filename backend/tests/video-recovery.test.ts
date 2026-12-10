@@ -7,9 +7,9 @@ import http from 'node:http'
 import { eq } from 'drizzle-orm'
 
 // Isolated DB/storage; never read or modify user tasks/configurations.
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'huobao-recovery-'))
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-recovery-'))
 process.env.SQLITE_PATH = path.join(root, 'tasks.sqlite3')
-process.env.HUOBAO_DATA_DIR = root
+process.env.SUISUI_DATA_DIR = root
 process.env.STORAGE_PATH = path.join(root, 'static')
 process.env.MYSQL_AUTO_IMPORT = 'false'
 process.env.FFMPEG_BIN = '/usr/bin/false'
@@ -23,7 +23,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url?.endsWith('/recover')) { recoveryCalls++; res.end('{}'); return }
   if (req.url?.startsWith('/v2/query/')) { res.end(JSON.stringify({ task: { id:'upstream-1', status:'succeeded', duration:12, content:{url:base+'/content'} } })); return }
   if (req.url === '/expired') { res.writeHead(403).end(); return }
-  if (req.method === 'POST' && brokenResponse) { submissionCount++; res.setHeader('X-Firemux-Task-Id','gateway-known'); res.end('{invalid'); return }
+  if (req.method === 'POST' && brokenResponse) { submissionCount++; res.setHeader('X-Gateway-Task-Id','gateway-known'); res.end('{invalid'); return }
   if (req.method === 'POST') { submissionCount++; res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({ task: { id:'upstream-1', status:'succeeded', duration:12, content:{url:base+'/content'} } })); return }
   downloads++
   if (!available) { res.writeHead(404).end(); return }
@@ -86,7 +86,7 @@ test('expired signed result is refreshed through the original task query without
   assert.equal(done.resultUrl,base+'/content');assert.equal(submissionCount,before)
 })
 
-test('Firemux delivery recovery calls only its recovery endpoint and task query',async()=>{
+test('MiniMax delivery recovery calls only its recovery endpoint and task query',async()=>{
   const task=db.insert(schema.sysTask).values({type:'video',provider:'minimax',configId:config.id,configBaseUrl:base,
     taskId:'upstream-1',status:'failed',errorCode:'delivery_failed',createdAt:ts,updatedAt:ts}).returning().get()
   const before=submissionCount

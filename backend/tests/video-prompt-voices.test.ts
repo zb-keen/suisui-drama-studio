@@ -5,9 +5,9 @@ import path from 'node:path'
 import os from 'node:os'
 import { eq } from 'drizzle-orm'
 
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'huobao-prompt-voices-'))
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-prompt-voices-'))
 process.env.SQLITE_PATH = path.join(root, 'test.sqlite3')
-process.env.HUOBAO_DATA_DIR = root
+process.env.SUISUI_DATA_DIR = root
 process.env.STORAGE_PATH = path.join(root, 'static')
 process.env.WORKSPACE_PATH = path.join(root, 'workspace')
 process.env.MYSQL_AUTO_IMPORT = 'false'

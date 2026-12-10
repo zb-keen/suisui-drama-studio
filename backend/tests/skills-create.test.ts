@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { Hono } from 'hono'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'huobao-skills-route-'))
+const tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'suisui-skills-route-'))
 fs.cpSync(path.resolve(__dirname, '../workspace'), tmpWorkspace, { recursive: true })
 process.env.WORKSPACE_PATH = tmpWorkspace
 

@@ -47,13 +47,13 @@ let backendStartupTail = ''
 // 不依赖 package.json 命名（打包后与 dev 同名会导致单实例锁误杀）
 const userDataDir = path.join(
   app.getPath('appData'),
-  app.isPackaged ? 'HuobaoDrama' : 'HuobaoDrama-Dev',
+  app.isPackaged ? 'SuisuiDramaStudio' : 'SuisuiDramaStudio-Dev',
 )
 try {
   fs.mkdirSync(userDataDir, { recursive: true })
   app.setPath('userData', userDataDir)
 } catch (error) {
-  dialog.showErrorBox('火宝短剧启动失败', `无法准备用户目录：${userDataDir}\n${(error as Error).message}`)
+  dialog.showErrorBox('穗穗短剧启动失败', `无法准备用户目录：${userDataDir}\n${(error as Error).message}`)
   app.exit(1)
 }
 
@@ -66,7 +66,7 @@ function failStartup(error: unknown) {
   const message = redactStartupLog(error instanceof Error ? error.message : error)
   startupLog.write(`fatal: ${error instanceof Error ? error.stack : error}`)
   showMainWindow()
-  dialog.showErrorBox('火宝短剧启动失败', `${message}\n\n启动日志：${startupLog.file}\n请将此日志发给技术支持，无需删除项目数据。`)
+  dialog.showErrorBox('穗穗短剧启动失败', `${message}\n\n启动日志：${startupLog.file}\n请将此日志发给技术支持，无需删除项目数据。`)
   app.quit()
 }
 process.on('uncaughtException', failStartup)
@@ -202,10 +202,10 @@ function startBackend(): void {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PORT: String(backendPort),
-    HUOBAO_DESKTOP: '1',
+    SUISUI_DESKTOP: '1',
     // 数据目录单一来源：重启/迁移后只需改 currentDataDir
-    HUOBAO_DATA_DIR: currentDataDir,
-    SQLITE_PATH: path.join(currentDataDir, 'huobao.sqlite3'),
+    SUISUI_DATA_DIR: currentDataDir,
+    SQLITE_PATH: path.join(currentDataDir, 'suisui.sqlite3'),
     WORKSPACE_PATH: currentWorkspaceDir,
     FRONTEND_DIST: currentFrontendDist,
   }
@@ -217,7 +217,7 @@ function startBackend(): void {
 
   backend = utilityProcess.fork(backendBundle, [], {
     env,
-    serviceName: 'huobao-backend',
+    serviceName: 'suisui-backend',
     stdio: 'pipe',
     // Windows 中文系统账户下 currentDataDir 可能含中文，后端完全经环境变量寻址、不依赖 cwd，
     // 回退到 ASCII 的 resources 目录可避免 Chromium UtilityProcess 启动编码异常
@@ -254,7 +254,7 @@ function createWindow(appDistDir = __dirname) {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    title: '火宝短剧',
+    title: '穗穗短剧',
     show: true,
     backgroundColor: '#f6f7fb',
     webPreferences: {
@@ -267,7 +267,7 @@ function createWindow(appDistDir = __dirname) {
   // 页面标题自带产品名，避免文件路径兜底标题
   mainWindow.on('page-title-updated', e => e.preventDefault())
   mainWindow.on('closed', () => { mainWindow = null })
-  // 外链一律交给系统浏览器：应用内不弹新窗（如设置页「前往 api.firemux.cn 获取 Key」）
+  // 外链一律交给系统浏览器：应用内不弹新窗（如设置页「前往百炼获取 Key」）
   const isAppUrl = (url: string) => {
     try { return new URL(url).origin === `http://127.0.0.1:${backendPort}` } catch { return false }
   }
@@ -352,12 +352,12 @@ async function bootstrap() {
 
 /** 可写探针 */
 async function assertWritable(dir: string): Promise<void> {
-  const probe = path.join(dir, `.huobao-probe-${Date.now()}`)
+  const probe = path.join(dir, `.suisui-probe-${Date.now()}`)
   await fsp.writeFile(probe, 'probe')
   await fsp.rm(probe)
 }
 
-ipcMain.handle('huobao:pick-directory', async () => {
+ipcMain.handle('suisui:pick-directory', async () => {
   if (!mainWindow) return { ok: false, error: '窗口未就绪' }
   const res = await dialog.showOpenDialog(mainWindow, {
     title: '选择数据存储目录',
