@@ -177,3 +177,107 @@ export async function getEpisodePricedTotal(episodeId: number): Promise<number> 
   const costs = await getEpisodeCosts(episodeId)
   return costs.total_cost
 }
+
+export const DEFAULT_PRICE_BOOK: ReadonlyArray<{
+  serviceType: string
+  provider: string
+  model: string | null
+  unitPrice: number
+  unit: 'per_task' | 'per_second'
+  currency: string
+}> = [
+  { serviceType: 'video', provider: 'dashscope', model: 'wan2.6-r2v', unitPrice: 0.6, unit: 'per_second', currency: 'CNY' },
+  { serviceType: 'video', provider: 'dashscope', model: null, unitPrice: 0.6, unit: 'per_second', currency: 'CNY' },
+  { serviceType: 'image', provider: 'dashscope', model: 'wanx2.1-t2i-turbo', unitPrice: 0.2, unit: 'per_task', currency: 'CNY' },
+  { serviceType: 'image', provider: 'dashscope', model: null, unitPrice: 0.2, unit: 'per_task', currency: 'CNY' },
+  { serviceType: 'tts', provider: 'dashscope', model: null, unitPrice: 0.02, unit: 'per_second', currency: 'CNY' },
+  { serviceType: 'tts', provider: 'cosyvoice', model: null, unitPrice: 0.02, unit: 'per_second', currency: 'CNY' },
+  { serviceType: 'tts', provider: 'elevenlabs', model: null, unitPrice: 0.05, unit: 'per_second', currency: 'CNY' },
+]
+
+/** 第 2 单：落地默认价格表（幂等，已存在同 serviceType+provider+model 不覆盖） */
+export async function seedDefaultPriceBook(): Promise<number> {
+  let inserted = 0
+  for (const item of DEFAULT_PRICE_BOOK) {
+    const rows = await db.select().from(schema.priceBook)
+      .where(and(eq(schema.priceBook.serviceType, item.serviceType), eq(schema.priceBook.provider, item.provider)))
+    const exists = rows.some(r => (r.model ?? null) === item.model)
+    if (!exists) {
+      await upsertPrice(item)
+      inserted++
+    }
+  }
+  return inserted
+}
+
+/**
+ * 第 2 单：TTS 逐句合成入账。
+ * 为每条实际执行的 TTS 合成落一条 type='tts' 的 sys_task 并复用 recordTaskCost：
+ * - price_book 有定价时按单价×时长（或按次）精确入账；
+ * - price_book 无定价时记 priced=0, cost=null（绝不记 0 元假账）。
+ */
+export async function recordTtsCost(input: {
+  lineId?: number | null
+  storyboardId: number
+  episodeId: number
+  dramaId: number
+  provider: string
+  voiceId: string
+  durationSec: number | null
+  status: 'success' | 'failed'
+}): Promise<number | null> {
+  try {
+    const ts = now()
+    const sysTaskId = getInsertId(await db.insert(schema.sysTask).values({
+      type: 'tts',
+      provider: input.provider,
+      model: input.voiceId,
+      status: input.status === 'success' ? 'completed' : 'failed',
+      stage: input.status === 'success' ? 'completed' : 'failed',
+      storyboardId: input.storyboardId,
+      dramaId: input.dramaId,
+      params: JSON.stringify({
+        lineId: input.lineId ?? null,
+        episodeId: input.episodeId,
+        duration: input.durationSec ?? 1,
+        resultDuration: input.durationSec ?? 1,
+      }),
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+    return await recordTaskCost(sysTaskId, input.status)
+  } catch (err) {
+    console.error('[CostLedger] recordTtsCost failed:', err)
+    return null
+  }
+}
+
+export interface BudgetCheckResult {
+  ok: boolean
+  reason?: string
+  costs: EpisodeCosts
+}
+
+/**
+ * 第 2 单：fail-closed 预算闸门。
+ * 1) 存在未定价记录（unpriced_count > 0）→ 一律拒绝放行（禁止 0 元假账绕过预算）；
+ * 2) 已定价合计 >= budget → 拒绝放行。
+ */
+export async function checkEpisodeBudget(episodeId: number, budget: number): Promise<BudgetCheckResult> {
+  const costs = await getEpisodeCosts(episodeId)
+  if (costs.unpriced_count > 0) {
+    return {
+      ok: false,
+      costs,
+      reason: `成本账本存在 ${costs.unpriced_count} 笔未定价记录（price_book 缺失），按 fail-closed 原则阻断继续发车`,
+    }
+  }
+  if (costs.total_cost >= budget) {
+    return {
+      ok: false,
+      costs,
+      reason: `集成本账本已达预算上限：已花 ${costs.total_cost} ≥ 预算 ${budget}`,
+    }
+  }
+  return { ok: true, costs }
+}
