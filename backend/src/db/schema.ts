@@ -261,8 +261,8 @@ export const videoMerges = sqliteTable('video_merges', {
   episodeId: integer('episode_id'),
   dramaId: integer('drama_id'),
   title: text('title'),
-  provider: text('provider'),
-  model: text('model'),
+  provider: text('provider').notNull(),
+  model: text('model').notNull(),
   status: text('status').default('pending'),
   scenes: text('scenes'), // JSON
   mergedUrl: text('merged_url'),
