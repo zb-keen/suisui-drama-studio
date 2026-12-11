@@ -23,6 +23,7 @@ import { registerAssetVersion } from './asset-versions.js'
 import { recordTaskCost } from './cost-ledger.js'
 import { ensureStoryboardPins, resolveStoryboardFrameImage, resolveStoryboardReferenceImages } from './asset-versions.js'
 import { preflightStoryboard, summarizePreflightFailures, type StoryboardPreflight } from './preflight.js'
+import { decideVideoMediaRoute, type VideoMode } from './adapters/media-route.js'
 import { runAutoStoryboardQc } from './storyboard-qc.js'
 
 type TaskType = 'image' | 'video'
@@ -109,6 +110,8 @@ interface GenerateVideoParams {
   watermark?: boolean
   configId?: number
   forceNew?: boolean
+  /** 显式媒体模式（缺省由唯一入口按 provider 能力首帧优先路由，见 adapters/media-route.ts） */
+  videoMode?: VideoMode
 }
 
 /**
@@ -266,11 +269,27 @@ export async function submitStoryboardVideo(params: SubmitStoryboardVideoParams)
   }
   const { referenceImages } = await resolveStoryboardReferenceImages(storyboardId)
   const lockedFrame = await resolveStoryboardFrameImage(storyboardId)
+  // P1 修复：钉版与预检照常（溯源与门禁不丢），但组装发往适配器的媒体入参时
+  // 按当前 video provider 的能力契约做「首帧优先」路由——有锁定首帧时不再把
+  // 钉版参考图硬塞给不支持混传的 provider（Wan 3.0 必炸、Seedance 丢首帧）。
+  const config = videoParams.configId
+    ? (await getConfigById(videoParams.configId)) ?? await getActiveConfig('video')
+    : await getActiveConfig('video')
+  if (!config) throw new Error('未配置视频模型，请先到「设置」页添加并启用 AI 服务')
+  const adapter = getVideoAdapter(config.provider)
+  const route = decideVideoMediaRoute(adapter.capabilities, {
+    lockedFrame: videoParams.firstFrameUrl || lockedFrame,
+    referenceImages: referenceImages.length ? referenceImages : videoParams.referenceImageUrls,
+    explicitMode: videoParams.videoMode,
+  })
+  if (route.conflict) throw new Error(`视频媒体路由冲突：${route.conflict}`)
   return generateVideo({
     ...videoParams,
     storyboardId,
-    firstFrameUrl: videoParams.firstFrameUrl || lockedFrame || undefined,
-    referenceImageUrls: referenceImages.length ? referenceImages : videoParams.referenceImageUrls,
+    configId: config.id,
+    videoMode: route.videoMode,
+    firstFrameUrl: route.firstFrameUrl,
+    referenceImageUrls: route.referenceImageUrls,
   })
 }
 
@@ -305,6 +324,8 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
       model: params.model || config.model,
     }, {
       referenceMode: params.referenceMode || 'reference',
+      // 实际采用的媒体模式（唯一入口路由结果），供事后回读审计
+      videoMode: params.videoMode,
       imageUrl: params.imageUrl,
       firstFrameUrl: params.firstFrameUrl,
       lastFrameUrl: params.lastFrameUrl,
