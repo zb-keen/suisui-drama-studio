@@ -71,5 +71,5 @@ Muse 自审通过、用户否决的整套：共 3 轮（第一批五镜、镜2 �
 - `cur-frame1..5.png` — 当前五镜原图；`cur-composite.jpg` — 五镜长图；`cur-frame1-compare.jpg` — 镜1 获批对比图
 - `ref-linwan.jpg / ref-chenkai.jpg / ref-cafe.jpg / ref-frame1.jpg` — 实际喂给模型的四张参考图（林晚定妆、陈恺定妆、咖啡馆场景锚、镜1成图）
 - `v1-frame2..5.jpg` — 第一批（方位翻转批）；`v2-frame2..4.jpg` — 方位锁定批（含分桌/站立失败）；`v3-frame2..5.jpg` — 拐角坐法批（含镜5 中间版 v3-frame5-v4a.jpg）
-- 生成脚本与每轮完整提示词：目标工作区 `hidden_files/gen_frames.py / gen_frames_v2.py / gen_frames_v3.py(+3b) / gen_frames_v4.py(+frame5_v4b)`（未入仓，提示词要点已写入 §2/§4；如需全文请向 Muse 索取或由用户转交）
+- 生成脚本与每轮完整提示词：同目录 `2026-12-11-i2i-g3/scripts/`（六个脚本原文 + `PROMPTS-INDEX.md` 轮次索引；脚本只从本地库读 Key、无凭据字面值）
 - 目标标准：仓内 `docs/target-effect-standard.md`；试点复盘：`docs/corrections/2026-12-10-pilot-retrospective.md`
