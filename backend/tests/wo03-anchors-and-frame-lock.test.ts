@@ -101,5 +101,7 @@ test('WO-03: pipeline stages include storyboard_frames before video and submitSt
   const start = genSrc.indexOf('export async function submitStoryboardVideo')
   const body = genSrc.slice(start, start + 1500)
   assert.match(body, /resolveStoryboardFrameImage\(storyboardId\)/)
-  assert.match(body, /firstFrameUrl: videoParams\.firstFrameUrl \|\| lockedFrame/)
+  // P1 修复后：锁定首帧经 provider 能力路由进入视频调用（不再与参考图无条件同传）
+  assert.match(body, /lockedFrame: videoParams\.firstFrameUrl \|\| lockedFrame/)
+  assert.match(body, /firstFrameUrl: route\.firstFrameUrl/)
 })
