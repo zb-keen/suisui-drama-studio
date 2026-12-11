@@ -10,13 +10,16 @@
  */
 import { eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
-import { DEFAULT_SLOT, getCurrentVersion } from './asset-versions.js'
+import { DEFAULT_SLOT, getCurrentVersion, getStoryboardPins } from './asset-versions.js'
 import { getCharacterVoice } from './character-voices.js'
 import { getSeriesBibleRow } from './series-bible.js'
 import { extractDialogueFromDescription } from './subtitle.js'
+import { getActiveConfig } from './ai.js'
+import { getVideoAdapter } from './adapters/registry.js'
+import { decideVideoMediaRoute } from './adapters/media-route.js'
 
 export interface PreflightCheck {
-  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency' | 'storyboard_frame_locked' | 'lipsync_policy'
+  key: 'assets_ready' | 'prompt_complete' | 'bible_consistency' | 'storyboard_frame_locked' | 'lipsync_policy' | 'provider_media_compatibility'
   label: string
   passed: boolean
   details: string[]
@@ -212,12 +215,47 @@ export async function preflightStoryboard(storyboardId: number, kind: 'image' | 
     videoPrompt: sb.videoPrompt,
   })
 
+  // 6. P1 修复：视频 provider 媒体兼容性前置拦截——按当前生效视频配置的
+  //    能力契约预演唯一入口的媒体路由，冲突在发车前拦下，不等适配器抛错。
+  let mediaOk = true
+  const mediaDetails: string[] = []
+  if (kind === 'image') {
+    mediaDetails.push('图片生成阶段跳过视频媒体兼容性检查')
+  } else {
+    const videoConfig = await getActiveConfig('video')
+    if (!videoConfig) {
+      // 未配置视频模型不在本项拦截：配置缺失由提交路径（generateVideo）报错，
+      // 且干跑/未配置态的预检不应被媒体兼容性误杀；此处显名未验、不冒充已查。
+      mediaDetails.push('未配置视频模型，媒体兼容性未验（发车时由提交路径按配置校验）')
+    } else {
+      let caps: ReturnType<typeof getVideoAdapter>['capabilities'] | null = null
+      try {
+        caps = getVideoAdapter(videoConfig.provider).capabilities
+      } catch {
+        mediaOk = false
+        mediaDetails.push(`视频 provider「${videoConfig.provider}」无已注册适配器`)
+      }
+      if (caps) {
+        const pins = await getStoryboardPins(sb.id)
+        const pinPaths = pins.map(p => p.asset_version?.localPath).filter((x): x is string => Boolean(x))
+        const route = decideVideoMediaRoute(caps, { lockedFrame: framePath, referenceImages: pinPaths })
+        if (route.conflict) {
+          mediaOk = false
+          mediaDetails.push(`媒体路由冲突：${route.conflict}`)
+        } else {
+          mediaDetails.push(`provider=${videoConfig.provider} 能力{首帧:${caps.supportsFirstFrame ? '支持' : '不支持'}，参考图:${caps.supportsReferenceImages ? '支持' : '不支持'}，混传:${caps.allowFirstFrameWithRefs ? '允许' : '禁止'}} → 将按 ${route.videoMode} 模式发车`)
+        }
+      }
+    }
+  }
+
   const checks: PreflightCheck[] = [
     { key: 'assets_ready', label: '资产齐备（角色/场景/道具三锚有图且已钉版）', passed: assetsOk, details: assetDetails },
     { key: 'prompt_complete', label: '提示词完整（final_prompt / video_prompt 非空）', passed: promptOk, details: promptDetails },
     { key: 'bible_consistency', label: '圣经一致（圣经存在、角色在表内、有台词角色已定嗓）', passed: bibleOk, details: bibleDetails },
     { key: 'storyboard_frame_locked', label: '分镜图已先行生成并锁定', passed: frameOk, details: frameDetails },
     { key: 'lipsync_policy', label: '写实正面说话口型策略（景别规避或 lipsync_driven）', passed: lipsync.passed, details: [lipsync.detail] },
+    { key: 'provider_media_compatibility', label: '视频 provider 媒体兼容（首帧/参考图按能力路由）', passed: mediaOk, details: mediaDetails },
   ]
   return { storyboard_id: sb.id, passed: checks.every(ch => ch.passed), checks }
 }
