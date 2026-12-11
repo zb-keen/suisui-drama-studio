@@ -306,6 +306,17 @@ async function driveLoop(runId: number, executors: PipelineExecutors): Promise<R
       }
     }
 
+    // P2 修复：video 步硬前置——全集分镜须有锁定图，且已开的 G3 门必须通过
+    // （G3 停车只覆盖第一集/全集必停模式，本校验补齐其余集与 qc 重抽路径）
+    if (stage === 'video') {
+      const allSbs = await episodeStoryboards(episode.id)
+      const gateBlock = await storyboardVideoGateBlock(episode, allSbs)
+      if (gateBlock) {
+        return patchRun(runId, { status: 'needs_attention', error: gateBlock },
+          logEntry(stage, 'needs_attention', gateBlock))
+      }
+    }
+
     // 审美门 G2（定嗓门，剧级）：tts 步前停车，主要角色逐人试听选定后才许批量合成配音
     if (stage === 'tts') {
       if (!(await isGateSatisfied('G2_voice_lock', { dramaId: episode.dramaId }))) {
@@ -389,6 +400,27 @@ async function executeStage(stage: PipelineStage, run: RunRow, episode: EpisodeR
   }
 }
 
+/**
+ * P2 修复：视频生成/重抽的硬前置校验——
+ * ① 本集若存在 G3 分镜首验门记录，其必须已通过（isGateSatisfied 含材料哈希
+ *    复核：过门后换图同样拦截）；无门记录＝该集按既定策略不设 G3 停车，不拦。
+ * ② 目标分镜必须已有锁定分镜图（first_frame_image / composed_image）。
+ * 任一不满足返回阻断原因，调用方置 needs_attention，严禁绕门发视频。
+ */
+async function storyboardVideoGateBlock(
+  episode: EpisodeRow, targets: StoryboardRow[],
+): Promise<string | null> {
+  const gate = await latestGate('G3_first_storyboards', { dramaId: episode.dramaId, episodeId: episode.id })
+  if (gate && !(await isGateSatisfied('G3_first_storyboards', { dramaId: episode.dramaId, episodeId: episode.id }))) {
+    return `G3 分镜首验门未通过（当前状态 ${gate.status}），禁止绕门生成/重抽视频`
+  }
+  const unlocked = targets.filter(sb => !(sb.firstFrameImage || sb.composedImage))
+  if (unlocked.length) {
+    return `镜${unlocked.map(sb => sb.storyboardNumber).join('、')} 尚无锁定分镜图，禁止生成视频`
+  }
+  return null
+}
+
 async function regenRejected(
   run: RunRow, episode: EpisodeRow, executors: PipelineExecutors,
   maxRetries: number, budget: number | null,
@@ -398,6 +430,12 @@ async function regenRejected(
     const sbs = await episodeStoryboards(episode.id)
     const rejected = sbs.filter(sb => sb.qcStatus === 'rejected')
     if (!rejected.length) return { run: current, blocked: false }
+    const gateBlock = await storyboardVideoGateBlock(episode, rejected)
+    if (gateBlock) {
+      current = await patchRun(current.id, { status: 'needs_attention', error: gateBlock },
+        logEntry('qc', 'needs_attention', gateBlock))
+      return { run: current, blocked: true }
+    }
     const cps = parseJson<Checkpoints>(current.checkpoints, {})
     const attempts = { ...(cps.regen_attempts ?? {}) }
 
@@ -603,9 +641,10 @@ async function resumePipelineInner(
         status: 'running', error: null, mode: 'auto', checkpoints: JSON.stringify(cps),
       }, logEntry(run.stage, 'resume', '审美门驳回后对应环节已重做，交回自动驾驶回原门前重新呈报'))
     } else {
-      // 从 qc 步重入：完成性检查会放行已过审镜，驳回镜重新进入自动重抽（计数保留）
-      run = await patchRun(runId, { status: 'running', stage: 'qc', error: null, mode: 'auto' },
-        logEntry('qc', 'resume', 'needs_attention 后人工处理完毕，交回自动驾驶重入质检/重抽'))
+      // P2 修复：保留受阻时的原 stage 重入（已完成步由完成性检查跳过）。
+      // 旧实现硬编码跳 qc，会越过 tts/video 等未完成阶段、甚至未通过的审美门。
+      run = await patchRun(runId, { status: 'running', error: null, mode: 'auto' },
+        logEntry(run.stage, 'resume', `needs_attention 后人工处理完毕，从受阻阶段 ${run.stage} 重入自动驾驶`))
     }
   } else if (run.status === 'failed') {
     run = await patchRun(runId, { status: 'running', error: null, mode: 'auto' },

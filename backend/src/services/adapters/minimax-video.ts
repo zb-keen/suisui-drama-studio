@@ -47,6 +47,8 @@ function parseUrlArray(raw?: string | null): string[] {
 
 export class MiniMaxVideoAdapter implements VideoProviderAdapter {
   provider = 'minimax'
+  // MiniMax H3：首帧与参考素材可同传（受总素材数上限约束）
+  capabilities = { supportsFirstFrame: true, supportsReferenceImages: true, allowFirstFrameWithRefs: true }
 
   buildGenerateRequest(config: AIConfig, record: VideoGenerationRecord): ProviderRequest {
     const model = record.model || config.model || DEFAULT_MODEL

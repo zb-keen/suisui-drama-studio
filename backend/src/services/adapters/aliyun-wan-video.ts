@@ -89,6 +89,8 @@ function errorMessage(result: any, fallback: string): string {
 
 export class AliyunWanVideoAdapter implements VideoProviderAdapter {
   provider = 'aliyun'
+  // Wan 3.0：首帧与参考素材分属两种模式、validateMedia 明文禁止混用
+  capabilities = { supportsFirstFrame: true, supportsReferenceImages: true, allowFirstFrameWithRefs: false }
 
   buildGenerateRequest(config: AIConfig, record: VideoGenerationRecord): ProviderRequest {
     const model = cleanUrl(record.model || config.model || DEFAULT_MODEL)

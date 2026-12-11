@@ -43,10 +43,27 @@ export interface ImageProviderAdapter {
 }
 
 /**
+ * 视频 Provider 媒体能力契约（P1 修复）：服务层据此在唯一入口做媒体路由，
+ * 避免「锁定首帧＋参考图」混传到不支持的 provider 才在适配器里抛错，
+ * 或被静默丢弃首帧。各适配器按其实测行为如实声明。
+ */
+export interface VideoMediaCapabilities {
+  /** 是否消费 first_frame（首帧锁定模式） */
+  supportsFirstFrame: boolean
+  /** 是否消费 reference_image 等参考素材 */
+  supportsReferenceImages: boolean
+  /** 是否允许首帧与参考素材同传 */
+  allowFirstFrameWithRefs: boolean
+}
+
+/**
  * 视频生成 Provider Adapter 接口
  */
 export interface VideoProviderAdapter {
   provider: string
+
+  /** 媒体能力契约（服务层路由与 preflight 冲突拦截的依据） */
+  capabilities: VideoMediaCapabilities
 
   buildGenerateRequest(config: AIConfig, record: VideoGenerationRecord): ProviderRequest
 

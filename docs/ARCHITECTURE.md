@@ -149,6 +149,7 @@ needs_attention，重做后 resume 在原门前开新一轮（round+1）重新�
 - **干跑范式**：执行器注入点三处一致（batch executor、pipeline executors、episode-summary summarizer、TTS adapter），干跑证据落 BUILD-evidence/stage*-dryrun.json 且 external_api_called=false。
 - **审美门不许自动放行**（阶段 5）：五道门的放行只认决断记录——决断接口（decideGate）或 resume approve（二者落同一份记录）；未决断时 resume 直接抛错。G2 的决断带 selections 落定嗓并锁定，是「决断即生效」而非只记账；G2 另有材料捷径：全剧角色定嗓均已人工锁定视为已决断（锁定本身即人的决断）。
 - **模型口径（品牌清扫轮）**：默认全阿里系——设置页「百炼快捷配置」一把百炼 Key 写四线（文本=通义兼容端点、图片=`adapters/aliyun-image.ts`、视频=`adapters/aliyun-wan-video.ts`、配音=`adapters/aliyun-cosyvoice-tts.ts`）。上游聚合网关的定价子系统已整体移除：成本一律由 cost-ledger 自有价格表核算，任务/Agent 不再回写网关估价。HTTP 客户端只做同址退避重试（发包前错误才重试，防重复扣费），不再跨域名切换。应用更新源统一为本项目 GitHub 仓库 Releases（后端 server-update 与桌面 updater 同口径）。
+- **视频媒体能力契约（2026-12-11，P1/P2 修复）**：`VideoProviderAdapter.capabilities` 声明 `{supportsFirstFrame, supportsReferenceImages, allowFirstFrameWithRefs}`（Wan 3.0＝{真,真,假}、Seedance＝{假,真,假}、MiniMax H3＝{真,真,真}）；唯一入口 `submitStoryboardVideo` 经 `adapters/media-route.ts` 的纯函数 `decideVideoMediaRoute` 做首帧优先路由（Wan 只传首帧、Seedance 把首帧置于参考图首位、MiniMax 混传），显式冲突模式直接报错不静默降级；`preflight` 的 `provider_media_compatibility` 项发车前预演同一路由。`pipeline` 的 resume 在 needs_attention 后保留受阻 stage 重入；video 阶段入口与 qc `regenRejected` 前统一过 `storyboardVideoGateBlock`（已开的 G3 门须通过＋目标镜须有锁定首帧）。
 
 ## 7. Agent 协作脚手架（非运行时，不在上图组件内）
 
