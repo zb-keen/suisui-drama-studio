@@ -44,6 +44,8 @@ function parseUrlArray(raw?: string | null): string[] {
 
 export class VolcEngineVideoAdapter implements VideoProviderAdapter {
   provider = 'volcengine'
+  // Seedance：只消费参考素材、根本不读 firstFrameUrl（传了会被静默丢弃）
+  capabilities = { supportsFirstFrame: false, supportsReferenceImages: true, allowFirstFrameWithRefs: false }
 
   buildGenerateRequest(config: AIConfig, record: VideoGenerationRecord): ProviderRequest {
     const model = record.model || config.model || DEFAULT_MODEL
